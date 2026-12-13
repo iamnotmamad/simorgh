@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+
+
+<resources xmlns:tools="http://schemas.android.com/tools">
+  <style name="Theme.Simorgh.SplashScreen" parent="Theme.SplashScreen">
+    <!-- Need to match surfaceDark in Colors.kt -->
+    <item name="windowSplashScreenBackground">#FF131314</item>
+    <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    <item name="postSplashScreenTheme">@style/Theme.Simorgh</item>
+  </style>
+  <style name="Theme.Simorgh.OssLicenses" parent="Theme.AppCompat">
+    <item name="android:windowOptOutEdgeToEdgeEnforcement" tools:targetApi="35">true</item>
+  </style>
+</resources>
+

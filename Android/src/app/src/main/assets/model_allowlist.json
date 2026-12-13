@@ -1,0 +1,344 @@
+{
+  "models": [
+    {
+      "name": "Gemma 4 E2B IT",
+      "modelId": "litert-community/gemma-4-E2B-it-litert-lm",
+      "modelFile": "gemma-4-E2B-it.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
+      "description": "Simorgh's versatile Gemma 4 E2B model with support for audio/vision input and multilingual capabilities!",
+      "descriptionFa": "مدل همه کاره گوگل نسخه E2B با پشتیبانی ورودی صوت و تصویر و پشتیبانه چند زبانه!",
+      "sizeInBytes": 2596226711,
+      "minDeviceMemoryInGb": 3,
+      "requiredFreeRamInGb": 2,
+      "version": "20250625",
+      "llmSupportImage": true,
+      "llmSupportAudio": true,
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.7,
+        "maxTokens": 4096,
+        "accelerators": "gpu,cpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab",
+        "llm_ask_image",
+        "llm_ask_audio",
+        "llm_agent_chat",
+        "llm_translate"
+      ],
+      "bestForTaskTypes": [
+        "llm_chat",
+        "llm_prompt_lab",
+        "llm_ask_image",
+        "llm_ask_audio",
+        "llm_agent_chat",
+        "llm_translate"
+      ],
+      "tags": [
+        "translation",
+        "heavyweight",
+        "vision",
+        "audio",
+        "tool_use",
+        "multilingual"
+      ]
+    },
+    {
+      "name": "Gemma 3 1B IT",
+      "modelId": "litert-community/Gemma3-1B-IT",
+      "modelFile": "gemma3-1b-it-int4.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm",
+      "description": "Gemma 3 1B IT model - lightweight and suitable for local execution.",
+      "descriptionFa": "مدل Gemma 3 نسخه ۱ میلیارد پارامتری، سبک و مناسب اجرای محلی.",
+      "sizeInBytes": 554696704,
+      "version": "20250702",
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.7,
+        "maxTokens": 2048,
+        "accelerators": "gpu,cpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab",
+        "llm_translate"
+      ],
+      "tags": [
+        "multilingual",
+        "translation"
+      ]
+    },
+    {
+      "name": "gemma4 E4B it",
+      "modelId": "litert-community/gemma-4-E4B-it-litert-lm",
+      "modelFile": "gemma-4-E4B-it.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm",
+      "description": "Simorgh's versatile Gemma 4 E4B model with support for audio/vision input and multilingual capabilities! Slightly heavier than the E2B version.",
+      "descriptionFa": "مدل همه کاره گوگل نسخه E4B با پشتیبانی ورودی صوت و تصویر و پشتیبانه چند زبانه! کمی سنگین تر از نسخه E2B.",
+      "sizeInBytes": 3660000000,
+      "minDeviceMemoryInGb": 4,
+      "requiredFreeRamInGb": 3.5,
+      "version": "20250625",
+      "llmSupportImage": true,
+      "llmSupportAudio": true,
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.7,
+        "maxTokens": 4096,
+        "accelerators": "gpu,cpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab",
+        "llm_ask_image",
+        "llm_ask_audio",
+        "llm_agent_chat",
+        "llm_translate"
+      ],
+      "tags": [
+        "heavyweight",
+        "vision",
+        "audio",
+        "tool_use",
+        "translation",
+        "multilingual"
+      ]
+    },
+    {
+      "name": "gemma3 E4B it",
+      "modelId": "google/gemma-3n-E4B-it-litert-lm",
+      "modelFile": "gemma-3n-E4B-it-int4.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/google/gemma-3n-E4B-it-litert-lm/resolve/main/gemma-3n-E4B-it-int4.litertlm",
+      "description": "Gemma 3 E4B IT model for mobile deployment. A versatile model requiring a powerful processor and over 8GB of RAM. Note: License approval on Hugging Face is required.",
+      "descriptionFa": "مدل جمای ۳ نسخه E4B برای استقرار روی موبایل.مدلی چند کاره- نیاز به پزدازشگر قدرمتمند و رم بیش از 8gb دارد. نکته! این مدل نیاز به تایید لایسنس (مقررات) درhugging face دارد  ",
+      "sizeInBytes": 4920000000,
+      "minDeviceMemoryInGb": 5,
+      "requiredFreeRamInGb": 4,
+      "version": "20250625",
+      "llmSupportImage": true,
+      "llmSupportAudio": true,
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.7,
+        "maxTokens": 4096,
+        "accelerators": "gpu,cpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab",
+        "llm_ask_image",
+        "llm_ask_audio",
+        "llm_agent_chat",
+        "llm_translate"
+      ],
+      "tags": [
+        "heavyweight",
+        "vision",
+        "audio",
+        "tool_use",
+        "translation",
+        "multilingual"
+      ]
+    },
+    {
+      "name": "gemma 3n E2B it",
+      "modelId": "google/gemma-3n-E2B-it-litert-lm",
+      "modelFile": "gemma-3n-E2B-it-int4.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/google/gemma-3n-E2B-it-litert-lm/resolve/main/gemma-3n-E2B-it-int4.litertlm",
+      "description": "Gemma 3 E2B IT model for mobile deployment. A versatile model requiring a powerful processor and over 6GB of RAM. Note: License approval on Hugging Face is required.",
+      "descriptionFa": "مدل جمای ۳ نسخه E2B برای استقرار روی موبایل.مدلی چند کاره- نیاز به پزدازشگر قدرمتمند و رم بیش از 6gb دارد. نکته! این مدل نیاز به تایید لایسنس (مقررات) در سایت hugging face دارد ",
+      "sizeInBytes": 1350000000,
+      "minDeviceMemoryInGb": 2,
+      "requiredFreeRamInGb": 1.2,
+      "version": "20250701",
+      "llmSupportImage": true,
+      "llmSupportAudio": true,
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.7,
+        "maxTokens": 4096,
+        "accelerators": "gpu,cpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab",
+        "llm_ask_image",
+        "llm_ask_audio",
+        "llm_translate",
+        "llm_agent_chat"
+      ],
+      "tags": [
+        "heavyweight",
+        "vision",
+        "audio",
+        "multilingual",
+        "translation"
+      ]
+    },
+    {
+      "name": "Qwen2.5-1.5B-Instruct",
+      "modelId": "litert-community/Qwen2.5-1.5B-Instruct",
+      "modelFile": "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+      "description": "Qwen2.5-1.5B-Instruct - lightweight and fast for chat and light coding tasks.",
+      "descriptionFa": "مدل Qwen2.5-1.5B-Instruct - سبک و سریع برای چت و کد های سبک.",
+      "sizeInBytes": 1500000000,
+      "version": "20250625",
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.7,
+        "maxTokens": 1024,
+        "accelerators": "cpu,gpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab"
+      ],
+      "tags": [
+        "lightweight",
+        "coding"
+      ]
+    },
+    {
+      "name": "Ministral 3 3B Instruct",
+      "modelId": "litert-community/Ministral-3-3B-Instruct-2512",
+      "modelFile": "Ministral-3-3B-Instruct-2512_q4_block32_ekv4096.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/litert-community/Ministral-3-3B-Instruct-2512/resolve/main/Ministral-3-3B-Instruct-2512_q4_block32_ekv4096.litertlm",
+      "description": "Ministral 3 3B IT model with support for coding and multilingual (including Persian) capabilities. A powerful model for mobile devices.",
+      "descriptionFa": "مدل مینیسترال نسخه ۳.۳ میلیاردی پشتیبانی از کدنویسی و زبان فارسی(نسبتا). مدلی قدرتمند برای دستگاه‌های موبایل.",
+      "sizeInBytes": 2512497050,
+      "minDeviceMemoryInGb": 6,
+      "requiredFreeRamInGb": 3.5,
+      "version": "20250701",
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.7,
+        "maxTokens": 4096,
+        "accelerators": "gpu,cpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab",
+        "llm_ask_image",
+        "llm_agent_chat",
+        "llm_translate"
+      ],
+      "tags": [
+        "multilingual",
+        "tool_use",
+        "translation",
+        "coding"
+      ]
+    },
+    {
+      "name": "Gemma 3 270M IT",
+      "modelId": "litert-community/gemma-3-270m-it",
+      "modelFile": "gemma3-270m-it-q8.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/litert-community/gemma-3-270m-it/resolve/main/gemma3-270m-it-q8.litertlm",
+      "description": "Gemma 3 270M IT model - lightweight and fast for chat. Monolingual support.",
+      "descriptionFa": "مدل جمای ۳ نسخه ۲۷۰ میلیونی - سبک و سریع برای چت. - پشتیبانی تک زبانه",
+      "sizeInBytes": 300000000,
+      "minDeviceMemoryInGb": 1,
+      "requiredFreeRamInGb": 1,
+      "version": "20250625",
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.7,
+        "maxTokens": 1024,
+        "accelerators": "cpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab"
+      ],
+      "tags": [
+        "lightweight"
+      ]
+    },
+    {
+      "name": "Phi-4 Mini Instruct",
+      "modelId": "litert-community/Phi-4-mini-instruct",
+      "modelFile": "Phi-4-mini-instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/litert-community/Phi-4-mini-instruct/resolve/main/Phi-4-mini-instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+      "description": "Phi-4 Mini Instruct - a compact and highly powerful model with reasoning and chat capabilities.",
+      "descriptionFa": "مدل Phi-4 Mini Instruct - مدلی کم حجم و بسیار قدرتمند با قابلیت استدلال و چت.",
+      "sizeInBytes": 3910000000,
+      "minDeviceMemoryInGb": 6,
+      "requiredFreeRamInGb": 4,
+      "version": "20250702",
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.7,
+        "maxTokens": 4096,
+        "accelerators": "gpu,cpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab",
+        "llm_agent_chat",
+        "llm_translate"
+      ],
+      "tags": [
+        "heavyweight",
+        "multilingual",
+        "coding",
+        "tool_use",
+        "translation"
+      ]
+    },
+    {
+      "name": "DeepSeek R1 Distill Qwen 1.5B",
+      "modelId": "litert-community/DeepSeek-R1-Distill-Qwen-1.5B",
+      "modelFile": "DeepSeek-R1-Distill-Qwen-1.5B_multi-prefill-seq_q8_ekv4096.litertlm",
+      "commitHash": "main",
+      "url": "https://huggingface.co/litert-community/DeepSeek-R1-Distill-Qwen-1.5B/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B_multi-prefill-seq_q8_ekv4096.litertlm",
+      "description": "DeepSeek-R1 Distill Qwen 1.5B - a highly powerful and intelligent model with high reasoning capabilities, distilled from the larger DeepSeek-R1.",
+      "descriptionFa": "مدل DeepSeek-R1 Distill Qwen 1.5B - مدلی بسیار قدرتمند و هوشمند با قابلیت استدلال بالا، تقطیر شده از نسخه بزرگ DeepSeek-R1.",
+      "sizeInBytes": 1964943360,
+      "minDeviceMemoryInGb": 4,
+      "requiredFreeRamInGb": 2.5,
+      "version": "20250702",
+      "defaultConfig": {
+        "topK": 40,
+        "topP": 0.95,
+        "temperature": 0.6,
+        "maxTokens": 4096,
+        "accelerators": "gpu,cpu"
+      },
+      "taskTypes": [
+        "llm_chat",
+        "llm_prompt_lab",
+        "llm_agent_chat",
+        "llm_translate"
+      ],
+      "tags": [
+        "lightweight",
+        "multilingual",
+        "coding",
+        "tool_use",
+        "translation"
+      ]
+    }
+  ]
+}
+
+

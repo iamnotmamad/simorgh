@@ -1,0 +1,710 @@
+﻿<resources>
+  <!-- TODO(jingjin): Add translation support when i18n is ready. -->
+  <string name="about_this_update" translatable="true">About this update</string>
+  <string name="model_on_accelerator" translatable="true">%1$s on %2$s</string>
+  <string name="task_models" translatable="true">%s models</string>
+  <string name="all" translatable="true">All</string>
+  <string name="home" translatable="true">Home</string>
+  <string name="add" translatable="true">Add</string>
+  <string name="added" translatable="true">Added</string>
+  <string name="add_audio" translatable="true">+Audio</string>
+  <string name="aicore_access_panel_title" translatable="true">You cannot access this model yet. Please follow the steps and return when complete.</string>
+  <string name="aicore_access_panel_button" translatable="true">Open guide</string>
+  <string name="aicore_image_limit_message" translatable="true">The current model can only support 1 image per chat. To ask about another image, create a new chat.</string>
+  <string name="model_not_support_image_message" translatable="true">The current model does not support image input.</string>
+  <string name="model_not_support_audio_message" translatable="true">The current model does not support audio input.</string>
+  <string name="aichat_initializing_title" translatable="true">Initializing model</string>
+  <string name="aichat_initializing_content" translatable="true">Sit tight, this can take up to 1 minute</string>
+  <string name="app_intro" translatable="true">Explore a world of amazing on-device models from</string>
+  <string name="app_name" translatable="true">Simorgh</string>
+  <string name="app_name_first_part" translatable="true">Simorgh</string>
+  <string name="app_name_second_part" translatable="true"></string>
+  <string name="askimage_emptystate_title" translatable="true">Ask Image</string>
+  <string name="askimage_emptystate_content" translatable="true">To get started, tap the + below to add an image (max 10 images per chat) and type a prompt to ask a question about it!</string>
+  <string name="askimage_emptystate_content_aicore" translatable="true">To get started, tap the + below to add an image (max 1 image per chat) and type a prompt to ask a question about it!</string>
+  <string name="askaudio_emptystate_title" translatable="true">Ask Audio</string>
+  <string name="askaudio_emptystate_content" translatable="true">To get started, tap the + below to add a audio clip (limited to 1 clip up to 30 seconds) and type a prompt to transcribe or translate it!</string>
+  <string name="simorgh_news_notification_title" translatable="true">Gallery News</string>
+  <string name="baseline" translatable="true">Baseline</string>
+  <string name="basic_info" translatable="true">Basic info</string>
+  <string name="benchmark" translatable="true">Benchmark</string>
+  <string name="benchmark_comparison_help_title" translatable="true">How to compare benchmark runs</string>
+  <string name="benchmark_comparison_help_content" translatable="true">Compare benchmark runs by tapping the **Baseline** chip on any run result card to set the run as the comparison baseline. We\'ll automatically calculate and display the percentage differences in **all other** run result cards.</string>
+  <string name="benchmark_model" translatable="true">Benchmark model</string>
+  <string name="benchmark_results" translatable="true">Benchmark results</string>
+  <string name="benchmark_no_results" translatable="true">No benchmark results</string>
+  <string name="benchmark_tokens_limit_message" translatable="true">Ensure that the sum of prefill and decode tokens remains under the model\'s maximum token limit (%1$d vs %2$d)</string>
+  <string name="best_overall" translatable="true">Best overall</string>
+  <string name="model_list_experimental_label" translatable="true">EXPERIMENTAL</string>
+  <string name="cancel" translatable="true">Cancel</string>
+  <string name="category_unlabeled" translatable="true">Unlabeled</string>
+  <string name="category_llm" translatable="true">LLM</string>
+  <string name="category_agents" translatable="true">Agents</string>
+  <string name="category_classical_ml" translatable="true">Classical ML</string>
+  <string name="category_experimental" translatable="true">Experimental</string>
+  <string name="chat_textinput_placeholder" translatable="true">Type messageâ€¦</string>
+  <string name="chat_you" translatable="true">You</string>
+  <string name="chat_llm_agent_name" translatable="true">LLM</string>
+  <string name="show_thinking" translatable="true">Show thinking</string>
+  <string name="checking_access" translatable="true">Checking access...</string>
+  <string name="download_info_switch_apps" translatable="true">Feel free to switch apps or lock your device.\nThe download will continue in the background.\nWe\'ll send a notification when it\'s done.</string>
+  <string name="unknown_network_error" translatable="true">Unknown network error</string>
+  <string name="check_internet_connection" translatable="true">Please check your internet connection.</string>
+  <string name="close" translatable="true">Close</string>
+  <string name="collapse_all" translatable="true">Collapse all</string>
+  <string name="discard" translatable="true">Discard</string>
+  <string name="discard_changes_dialog_title" translatable="true">Discard changes?</string>
+  <string name="discard_changes_dialog_content" translatable="true">You have unsaved changes. Are you sure you want to discard them?</string>
+  <string name="delete_benchmark_result_dialog_title" translatable="true">Delete benchmark result</string>
+  <string name="delete_benchmark_result_dialog_content" translatable="true">Are you sure you want to delete the benchmark result?</string>
+  <string name="error" translatable="true">Error</string>
+  <string name="confirm_delete_model_dialog_title" translatable="true">Delete download</string>
+  <string name="confirm_delete_model_dialog_content" translatable="true">Are you sure you want to delete the downloaded model \"%s\"?</string>
+  <string name="conversation_reset_message" translatable="true">Conversation was reset</string>
+  <string name="engin_reset_message" translatable="true">Engine was reset</string>
+  <string name="chat_agent_agent_name" translatable="true">Agent</string>
+  <string name="chat_generic_agent_name" translatable="true">Model</string>
+  <string name="chat_generic_result_name" translatable="true">Result</string>
+  <string name="clear" translatable="true">Clear</string>
+  <string name="collect" translatable="true">Collect</string>
+  <string name="color" translatable="true">Color</string>
+  <string name="config_dialog_tab_model_configs" translatable="true">Model configs</string>
+  <string name="config_dialog_tab_system_prompt" translatable="true">System prompt</string>
+  <string name="continue_button_label" translatable="true">Continue</string>
+  <string name="conversation_history" translatable="true">Conversation History</string>
+  <string name="copy" translatable="true">Copy</string>
+  <string name="create" translatable="true">Create</string>
+  <string name="delete" translatable="true">Delete</string>
+  <string name="description_required" translatable="true">Description*</string>
+  <string name="disabled" translatable="true">Disabled</string>
+  <string name="dismiss" translatable="true">Dismiss</string>
+  <string name="done" translatable="true">Done</string>
+  <string name="download" translatable="true">Download</string>
+  <string name="downloaded_size" translatable="true">%1$s downloaded</string>
+  <string name="drawer_settings_label" translatable="true">Settings</string>
+  <string name="drawer_settings_description" translatable="true">Manage application settings</string>
+  <string name="drawer_models_label" translatable="true">Models</string>
+  <string name="drawer_models_description" translatable="true">Browse, try, and benchmark models</string>
+  <string name="drawer_notifications_label" translatable="true">Notifications</string>
+  <string name="drawer_notifications_description" translatable="true">View scheduled notifications</string>
+  <string name="notifications_title" translatable="true">Notifications</string>
+  <string name="notifications_empty_state" translatable="true">No scheduled notifications</string>
+  <string name="notifications_delete_dialog_title" translatable="true">Delete Notification</string>
+  <string name="notifications_delete_dialog_content" translatable="true">Are you sure you want to delete the scheduled notification \"%s\"?</string>
+  <string name="notifications_time_label" translatable="true">Time: %s</string>
+  <string name="notifications_date_label" translatable="true">Date: %s</string>
+  <string name="notifications_repeat_daily" translatable="true">Daily</string>
+  <string name="notifications_repeat_one_time" translatable="true">One-time</string>
+  <string name="edit" translatable="true">Edit</string>
+  <string name="edit_secret" translatable="true">Edit secret</string>
+  <string name="enter_instruction" translatable="true">Enter instruction</string>
+  <string name="expand_all" translatable="true">Expand all</string>
+  <string name="failed_to_save" translatable="true">Failed to save</string>
+  <string name="flashlight_off_message" translatable="true">I\'ve turned off the flashlight.</string>
+  <string name="flashlight_on_message" translatable="true">I\'ve turned on the flashlight.</string>
+  <string name="function_name" translatable="true">Function name</string>
+  <string name="generate_and_copy" translatable="true">Generate and copy</string>
+  <string name="grant_permissions" translatable="true">Grant permissions</string>
+  <string name="grant_record_audio_permission" translatable="true">Grant record audio permission</string>
+  <string name="hold_down_to_talk" translatable="true">Hold to talk</string>
+  <string name="input_history" translatable="true">Input history</string>
+  <string name="instructions" translatable="true">Instructions</string>
+  <string name="introducing" translatable="true">Introducing</string>
+  <string name="invalid_response" translatable="true">Invalid response</string>
+  <string name="learn_more" translatable="true">Learn more and see model license</string>
+  <string name="listening" translatable="true">Listening...</string>
+  <string name="litert_community_label" translatable="true">LiteRT community</string>
+  <string name="loading_model_list" translatable="true">Loading model list...</string>
+  <string name="logs_viewer_filter_text_input_placeholder" translatable="true">Filter logs</string>
+  <string name="logs_viewer_title" translatable="true">Logs viewer</string>
+  <string name="logs_viewer_no_matching_logs" translatable="true">No logs match the filter</string>
+  <string name="memory_warning_content" translatable="true">The model you\'ve selected may exceed your device\'s memory, which can cause the app to crash. For the best experience, we recommend trying a smaller model.</string>
+  <string name="memory_warning_proceed_anyway" translatable="true">Proceed anyway</string>
+  <string name="memory_warning_title" translatable="true">Memory Warning</string>
+  <string name="max_tokens_warning_message" translatable="true">Setting max tokens above 10000 may cause app to be unstable.</string>
+  <string name="model_is_initializing_msg" translatable="true">Initializing modelâ€¦</string>
+  <string name="model_english_only_warning" translatable="true">Note: This model only supports English.</string>
+  <string name="model_list_imported_models_title" translatable="true">Imported models</string>
+  <plurals name="model_list_number_of_models_available" translatable="true">
+    <item quantity="one">%d model available</item>
+    <item quantity="other">%d models available</item>
+  </plurals>
+  <string name="model_list_recommended_models_title" translatable="true">Recommended models</string>
+  <string name="model_manager" translatable="true">Model Manager</string>
+  <string name="model_manager_select_task_title" translatable="true">Select a use case to try</string>
+  <string name="model_not_downloaded_msg" translatable="true">Model not downloaded yet</string>
+  <string name="name" translatable="true">Name</string>
+  <string name="no_cutouts_collected" translatable="true">No cutouts collected</string>
+  <string name="notification_content_fail" translatable="true">Failed to download model "%s"</string>
+  <string name="notification_content_success" translatable="true">Model "%s" has been downloaded</string>
+  <string name="notification_title_fail" translatable="true">Model download failed</string>
+  <string name="notification_title_success" translatable="true">Model download succeeded</string>
+  <string name="ok" translatable="true">OK</string>
+  <string name="paste_from_clipboard" translatable="true">Paste from clipboard</string>
+  <string name="pick_from_album" translatable="true">Pick from album</string>
+  <string name="preview" translatable="true">Preview</string>
+  <string name="release_to_send" translatable="true">Release to send</string>
+  <string name="replace" translatable="true">Replace</string>
+  <string name="results" translatable="true">Results</string>
+  <string name="reset" translatable="true">Reset</string>
+  <string name="reset_note" translatable="true">Tapping \"Reset\" will reset LiteRT-LM engine only. The game progress won\'t be affected.</string>
+  <string name="resetting_engine" translatable="true">Resetting engine...</string>
+  <string name="restore_default" translatable="true">Restore default</string>
+  <string name="reinitializing_description" translatable="true">The game progress won\'t be affected</string>
+  <string name="run" translatable="true">Run</string>
+  <string name="running" translatable="true">Running...</string>
+  <plurals name="runs" translatable="true">
+    <item quantity="one">%d run</item>
+    <item quantity="other">%d runs</item>
+  </plurals>
+  <string name="run_again" translatable="true">Run again</string>
+  <string name="run_benchmark" translatable="true">Run benchmark</string>
+  <string name="run_benchmark_confirmation_msg" translatable="true">This process typically takes several minutes and cannot be interrupted once started. Would you like to proceed?</string>
+  <string name="running_benchmark_msg" translatable="true">Running model benchmark...</string>
+  <string name="save" translatable="true">Save</string>
+  <string name="secret" translatable="true">Secret</string>
+  <string name="select_downloaded_model" translatable="true">Select a downloaded model</string>
+  <string name="select_model" translatable="true">Select a model</string>
+  <string name="selected_count" translatable="true">%d selected</string>
+  <string name="settings_dialog_tos_title" translatable="true">Terms of service</string>
+  <string name="settings_dialog_view_app_terms_of_service" translatable="true">View App Terms of Service</string>
+  <string name="settings_dialog_gemma_prohibited_use_policy" translatable="true">Gemma Prohibited Use Policy</string>
+  <string name="share" translatable="true">Share</string>
+  <string name="slide_up_to_cancel" translatable="true">Slide up to cancel</string>
+  <string name="system_prompt_placeholder" translatable="true">Enter system instructions (e.g., \"You are a versatile assistant. Provide accurate, context-aware responses in a professional tone.\")</string>
+  <string name="system_prompt_updated" translatable="true">System prompt updated</string>
+  <string name="submit" translatable="true">Submit</string>
+  <string name="take_a_picture" translatable="true">Take a picture</string>
+  <string name="record_audio_clip" translatable="true">Record audio clip</string>
+  <string name="pick_wav_file" translatable="true">Pick wav file</string>
+  <string name="tap_to_change_color" translatable="true">Tap to change color</string>
+  <string name="tap_to_see_value" translatable="true">Tap on graph to see value</string>
+  <string name="test" translatable="true">Test</string>
+  <string name="text_image_generation_text_field_placeholder" translatable="true">Type prompt...</string>
+  <string name="text_input_placeholder_llm_chat" translatable="true">Type prompt...</string>
+  <string name="tos_dialog_title_app" translatable="true">Welcome to Simorgh</string>
+  <string name="tos_dialog_title_gemma" translatable="true">Gemma Terms of Use</string>
+  <string name="tos_dialog_accept_and_continue_button_label" translatable="true">Accept &amp; continue</string>
+  <string name="tos_dialog_agree_and_continue_button_label" translatable="true">Agree &amp; continue</string>
+  <string name="try_it" translatable="true">Try it</string>
+  <string name="turn_on_all" translatable="true">Turn on all</string>
+  <string name="turn_off_all" translatable="true">Turn off all</string>
+  <string name="undo" translatable="true">Undo</string>
+  <string name="use" translatable="true">Use</string>
+  <string name="unsupported_action" translatable="true">Unsupported action</string>
+  <string name="set_screen_brightness_message" translatable="true">I\'ve set the screen brightness to %1$d%%.</string>
+  <string name="set_timer_message" translatable="true">Setting the timer for %1$d seconds.</string>
+  <string name="add_calendar_event_message" translatable="true">Adding \"Team meeting (10AM-11AM)\" to your calendar.</string>
+  <string name="take_picture_message" translatable="true">Opening the camera app.</string>
+  <string name="mobile_actions_title" translatable="true">Mobile Actions</string>
+  <string name="mobile_actions_description" translatable="true">Control your device with simple commands</string>
+  <string name="mobile_actions_supported_actions" translatable="true">Supported sample actions:</string>
+  <string name="mobile_actions_tab_model_response" translatable="true">Model response</string>
+  <string name="mobile_actions_tab_function_called" translatable="true">Function(s) called</string>
+  <string name="update" translatable="true">Update</string>
+  <string name="update_available" translatable="true">Update available</string>
+  <string name="recommended_for_your_device" translatable="true">Recommended for your device</string>
+  <string name="best_choice_for_your_device" translatable="true">Best choice for your device</string>
+  <string name="view_results" translatable="true">View results</string>
+  <string name="view_console_logs" translatable="true">View console logs</string>
+  <string name="warming_up" translatable="true">warming upâ€¦</string>
+  <string name="warning_no_function_call" translatable="true">I could not quite understand that. Could you try again with more specific details?</string>
+  <string name="snackbar_no_function_call" translatable="true">No function recognized</string>
+  <string name="unknown_error" translatable="true">Unknown error</string>
+  <string name="view" translatable="true">View</string>
+  <string name="view_in_full_screen" translatable="true">View in full screen</string>
+  <string name="snackbar_save_to_album_success" translatable="true">Saved to photo album</string>
+  <string name="snackbar_save_to_album_failed" translatable="true">Failed to save to photo album</string>
+  <string name="snackbar_copy_to_clipboard_success" translatable="true">Copied to clipboard</string>
+
+  <plurals name="parameter" translatable="true">
+    <item quantity="one">Parameter</item>
+    <item quantity="other">Parameters</item>
+  </plurals>
+  <string name="prompt_template_label_flash_on_off" translatable="true">Turn flashlight on/off</string>
+  <string name="prompt_template_label_flash_on" translatable="true">Flashlight on</string>
+  <string name="prompt_template_label_flash_off" translatable="true">Flashlight off</string>
+  <string name="prompt_template_label_create_contact" translatable="true">Create contact</string>
+  <string name="prompt_template_label_send_email" translatable="true">Send email</string>
+  <string name="prompt_template_label_create_calendar_event" translatable="true">Create calendar event</string>
+  <string name="prompt_template_label_show_location_on_map" translatable="true">Show location on map</string>
+  <string name="prompt_template_label_open_wifi_settings" translatable="true">Open WIFI settings</string>
+
+  <!-- Strings for MobileActionsChallengeDialog -->
+  <string name="mobile_actions_challenge_title" translatable="true">Mobile Actions Finetune Challenge</string>
+  <string name="mobile_actions_challenge_subtitle" translatable="true">Build it to play it!</string>
+  <string name="mobile_actions_challenge_description" translatable="true">This demo is locked. To unlock the Mobile Actions agent, you need to compile the model yourself using our open-source recipe.</string>
+  <string name="mobile_actions_challenge_instructions_title" translatable="true">Instructions:</string>
+  <string name="mobile_actions_challenge_instruction_1" translatable="true">1. <![CDATA[<b>On your computer</b>]]>, open <![CDATA[<a href="https://ai.Simorgh.dev/gemma/docs/mobile-actions">this guide</a>]]></string>
+  <string name="mobile_actions_challenge_instruction_2" translatable="true">2. Follow the instructions to fine tune the model and convert it to .litertlm format.</string>
+  <string name="mobile_actions_challenge_instruction_3" translatable="true">3. Transfer the file to this phone.</string>
+  <string name="mobile_actions_challenge_instruction_4" translatable="true">4. Tap <![CDATA[<b>Load Model</b>]]> below to unlock the demo.</string>
+  <string name="mobile_actions_challenge_email_colab" translatable="true">Email guide to myself</string>
+  <string name="mobile_actions_challenge_load_model" translatable="true">Load Model</string>
+
+  <!-- Strings for skills -->
+  <string name="aichat_emptystate_title" translatable="true">AI Chat</string>
+  <string name="aichat_emptystate_content" translatable="true">Chat with on-device large language models.</string>
+  <string name="add_script" translatable="true">Add script</string>
+  <string name="add_default_script" translatable="true">Add default script</string>
+  <string name="add_skill" translatable="true">Add skill</string>
+  <string name="add_skill_option_view_community_skills_title" translatable="true">View Community Skills</string>
+  <string name="add_skill_option_view_community_skills_description" translatable="true">Explore community contributed skills on GitHub discussions</string>
+  <string name="add_skill_option_featured_list_title" translatable="true">Add skill from featured list</string>
+  <string name="add_skill_option_featured_list_description" translatable="true">Add a skill from a curated list of community contributed skills</string>
+  <string name="add_skill_option_url_title" translatable="true">Load skill from URL</string>
+  <string name="add_skill_option_url_description" translatable="true">Enter the URL of a skill directory hosted on Web</string>
+  <string name="add_skill_option_local_title" translatable="true">Import local skill</string>
+  <string name="add_skill_option_local_description" translatable="true">Import the skill directory locally</string>
+  <string name="add_skill_option_skill_creator_title" translatable="true">Skill creator</string>
+  <string name="add_skill_option_skill_creator_description" translatable="true">Create a skill from scratch in-app</string>
+  <string name="add_skill_from_url_dialog_title" translatable="true">Add skill from URL</string>
+  <string name="add_skill_dialog_title_from_local_import" translatable="true">Import local skill</string>
+  <string name="add_skill_dialog_subtitle_from_local_import" translatable="true">Please first \"adb push\" the whole skill directory to /sdcard/Download</string>
+  <string name="add_skill_manual_input_sheet_title" translatable="true">Create a skill</string>
+  <string name="agent_skills" translatable="true">Tools</string>
+  <string name="disclaimer_dialog_content" translatable="true">Third-party tools are not authored or endorsed by Simorgh. Simorgh is not responsible for their contents, security, or data handling practices.\n\nPlease exercise caution before providing sensitive information, such as personal identification, tokens, or API keys.\n\nAny use of an Agent Skill is subject to the applicable terms for that Skill.</string>
+  <string name="disclaimer_dialog_title" translatable="true">Add third-party tool</string>
+  <string name="disclaimer_dialog_agree" translatable="true">Agree</string>
+  <string name="delete_script_dialog_title" translatable="true">Delete script</string>
+  <string name="delete_skill_dialog_title" translatable="true">Delete skill</string>
+  <string name="delete_skill_dialog_content" translatable="true">Are you sure you want to delete the skill?</string>
+  <string name="delete_selected_skills_title" translatable="true">Delete selected skills</string>
+  <plurals name="delete_selected_skills_content" translatable="true">
+    <item quantity="one">Are you sure you want to delete %d skill?</item>
+    <item quantity="other">Are you sure you want to delete %d skills?</item>
+  </plurals>
+  <plurals name="selected_custom_skills_count" translatable="true">
+    <item quantity="one">%d selected</item>
+    <item quantity="other">%d selected</item>
+  </plurals>
+  <string name="built_in_skills_title" translatable="true">Built-in Skills</string>
+  <string name="custom_skills_title" translatable="true">Custom Skills</string>
+  <string name="describe_requirements" translatable="true">Describe requirements</string>
+  <string name="describe_input_data" translatable="true">Describe input data</string>
+  <string name="describe_input_data_support_text" translatable="true">The field names need to match the ones in instructions.</string>
+  <string name="describe_output_data" translatable="true">Describe output data</string>
+  <string name="duplicated_script_name" translatable="true">Duplicated script name</string>
+  <string name="enable_skill_dialog_content" translatable="true">Please enable the skill by tapping the Skills button below.</string>
+  <string name="edit_skill" translatable="true">Edit skill</string>
+  <string name="enter_skill_url" translatable="true">Enter URL of skill\'s root directory</string>
+  <string name="featured_skills_title" translatable="true">Featured skills</string>
+  <string name="featured_skills_description" translatable="true">A curated list of community contributed skills</string>
+  <string name="generate_llm_prompt_title" translatable="true">Generate LLM prompt</string>
+  <string name="generate_llm_prompt_button_label" translatable="true">LLM prompt</string>
+  <string name="learn_how_to_write_skills" translatable="true">Learn how to write skills</string>
+  <string name="loading_skills_allowlist" translatable="true">Loading featured skills...</string>
+  <string name="manage_skills" translatable="true">Manage skills</string>
+  <string name="manage_skills_description" translatable="true">View, create, and manage your skills</string>
+  <string name="skill_limit_warning" translatable="true">Enabling more than %s may impact performance.</string>
+  <string name="no_directory_selected" translatable="true">No directory selected</string>
+  <string name="pick_skill_dir" translatable="true">Pick skill\'s root directory</string>
+  <string name="prompt_copied_message" translatable="true">Prompt copied to clipboard. Paste it into your favorite LLM app to generate the code and copy/paste the code here.</string>
+  <string name="prompt_chip_kitchen_adventure" translatable="true">Kitchen adventure</string>
+  <string name="prompt_chip_calculate_hash" translatable="true">Calculate hash</string>
+  <string name="prompt_chip_query_wikipedia" translatable="true">Query Wikipedia</string>
+  <string name="prompt_chip_plot_chart" translatable="true">Plot chart</string>
+  <string name="prompt_chip_interactive_map" translatable="true">Interactive map</string>
+  <string name="prompt_chip_text_spinner" translatable="true">Spin label on my head</string>
+  <string name="prompt_chip_send_email" translatable="true">Send email</string>
+  <string name="replace_skill_dialog_title" translatable="true">Replace existing skill</string>
+  <string name="replace_skill_dialog_content" translatable="true">A skill with the same name already exists. Do you want to replace it?</string>
+  <string name="search_skill" translatable="true">Search for a skill</string>
+  <string name="select_script" translatable="true">Select script</string>
+  <string name="script_name" translatable="true">Script name</string>
+  <string name="script_content" translatable="true">Script content</string>
+  <string name="skills" translatable="true">Skills</string>
+  <plurals name="skills_count" translatable="true">
+    <item quantity="one">%d skill</item>
+    <item quantity="other">%d skills</item>
+  </plurals>
+  <string name="skill_name_input_description" translatable="true">REQUIRED. In the form of my-skill-name</string>
+  <string name="skill_description_input_description" translatable="true">REQUIRED. A brief description of the skill\'s function and trigger conditions or keywords.</string>
+  <string name="skill_instructions_input_description" translatable="true">Detailed instructions in Markdown format that LLM must follow to accomplish the task.</string>
+  <string name="use_call_js_template" translatable="true">Use Call JS template</string>
+
+  <!-- Strings for MCP -->
+  <string name="mcp" translatable="true">MCP</string>
+  <string name="mcp_tool_call_permission_title" translatable="true">Permission to call MCP tool?</string>
+  <string name="mcp_tool_name_label" translatable="true">Tool name</string>
+  <string name="mcp_tool_input_label" translatable="true">Input</string>
+  <string name="mcp_tool_always_allow" translatable="true">Always allow</string>
+  <string name="mcp_tool_allow_once" translatable="true">Allow once</string>
+  <string name="mcp_tool_dont_allow" translatable="true">Don\'t allow</string>
+  <string name="mcp_tool_revoke" translatable="true">Revoke</string>
+  <string name="mcp_tool_revoke_permission" translatable="true">Revoke tool call permission</string>
+  <string name="mcp_tool_revoke_permission_title" translatable="true">Revoke permission?</string>
+  <string name="mcp_tool_revoke_permission_content" translatable="true">Are you sure you want to revoke permission to automatically call this tool?</string>
+  <string name="manage_mcp_servers" translatable="true">Manage MCP servers</string>
+  <string name="add_mcp_server" translatable="true">Add MCP server</string>
+  <string name="learn_more_about_mcp" translatable="true">Learn more about MCP in Simorgh</string>
+  <string name="learn_more_about_mcp_short" translatable="true">Learn more</string>
+  <string name="search_mcp_server" translatable="true">Search for an MCP server</string>
+  <plurals name="mcp_servers_count" translatable="true">
+    <item quantity="one">%d MCP server</item>
+    <item quantity="other">%d MCP servers</item>
+  </plurals>
+  <plurals name="mcp_tools_count" translatable="true">
+    <item quantity="one">%d tool</item>
+    <item quantity="other">%d tools</item>
+  </plurals>
+  <string name="add_mcp_server_from_url_dialog_title" translatable="true">Add MCP server from URL</string>
+  <string name="enter_mcp_server_url" translatable="true">Enter MCP server URL</string>
+  <string name="delete_mcp_server_dialog_title" translatable="true">Delete MCP server</string>
+  <string name="delete_mcp_server_dialog_content" translatable="true">Are you sure you want to delete this MCP server?</string>
+  <string name="manage_tools" translatable="true">Manage tools</string>
+  <string name="mcp_server_label" translatable="true">MCP server: %s</string>
+  <string name="mcp_tool_description" translatable="true">Description</string>
+  <string name="mcp_tool_schema" translatable="true">Schema</string>
+  <string name="mcp_disclaimer_dialog_title" translatable="true">Add third-party MCP</string>
+  <string name="mcp_disclaimer_dialog_content" translatable="true">Third-party MCPs are not authored or endorsed by Simorgh. Simorgh is not responsible for their contents, security, or data handling practices.\n\nPlease exercise caution before providing sensitive information, such as personal identification, tokens, or API keys.\n\nAny use of an MCP is subject to the applicable terms for that MCP.</string>
+  <string name="mcp_server_duplicate_title" translatable="true">Duplicate MCP server</string>
+  <string name="mcp_server_duplicate_content" translatable="true">This MCP server URL is already added.</string>
+  <string name="mcp_server_authorization" translatable="true">Authorization</string>
+  <string name="mcp_server_auth_none" translatable="true">None</string>
+  <string name="mcp_server_auth_request_header" translatable="true">Request header</string>
+  <string name="mcp_server_auth_oauth_wip" translatable="true">OAuth (WIP)</string>
+  <string name="mcp_server_header_name" translatable="true">Header name</string>
+  <string name="mcp_server_header_value" translatable="true">Header value</string>
+
+  <!-- Strings for ChatHistorySideSheet component (used for the chat history side bar) -->
+  <!-- Displayed as the header and section title for the user's past chats. -->
+  <string name="chat_history_title" translatable="true">Chat history</string>
+  <!-- Displayed on the button to clear and start a new chat session. -->
+  <string name="new_chat" translatable="true">New chat</string>
+  <!-- Displayed to clear all current chat history items from the list. -->
+  <string name="clear_all" translatable="true">Clear all</string>
+  <!-- Displayed as a persistent notice at the bottom of the side bar regarding demo usage. -->
+  <string name="chat_history_demo_notice" translatable="true">Chat history does not persist across demos.</string>
+  <string name="text_input_history" translatable="true">Text input history</string>
+  <string name="tap_record_to_start" translatable="true">Tap the record button to start</string>
+  <!-- Title for warning dialog before clearing chat history. -->
+  <string name="clear_history_dialog_title" translatable="true">Clear history?</string>
+  <!-- Content descriptive text for the clear history warning dialog. -->
+  <string name="clear_history_dialog_content" translatable="true">Are you sure you want to clear the history? This action cannot be undone.</string>
+
+  <!-- Strings for model import dialog  [CHAR LIMIT=NONE] -->
+  <string name="import_model_title" translatable="true" description="Title of the import model bottom sheet.">Import model</string>
+  <string name="import_model_from_local_file" translatable="true" description="Text label on the button/option to import a model from local file.">From local model file</string>
+  <string name="import_model_terms_subtitle" translatable="true" description="Subtitle in the import model bottom sheet reminding users to adhere to separate model terms.">You are responsible for adhering to any separate terms applicable to models.</string>
+  <string name="cd_import_model_from_hugging_face" translatable="true" description="Content description spoken when the import model from hugging face button is focused.">Import model from Hugging Face</string>
+  <string name="import_model_from_hugging_face" translatable="true" description="Text label on the button/option to import a model from Hugging Face.">From Hugging Face</string>
+  <string name="import_from_hugging_face_title" translatable="true" description="Title of the dialog box for importing a model from Hugging Face.">Import from Hugging Face</string>
+  <string name="enter_hugging_face_url" translatable="true" description="Prompt text to guide the user to enter a Hugging Face model URL.">"Enter the Hugging Face model file URL, for example: "</string>
+  <string name="enter_hugging_face_url_example_link" translatable="false">https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm</string>
+  <string name="hugging_face_url_placeholder" description="Placeholder text shown inside the text field where the user enters the URL.">https://huggingface.co/â€¦</string>
+  <string name="import_label" translatable="true">Import</string>
+  <string name="config_name" translatable="true">Name</string>
+  <string name="config_model_type" translatable="true">Model type</string>
+  <string name="config_max_tokens" translatable="true">Max tokens</string>
+  <string name="config_max_output_tokens" translatable="true">Max output tokens</string>
+  <string name="config_topk" translatable="true">TopK</string>
+  <string name="config_topp" translatable="true">TopP</string>
+  <string name="config_temperature" translatable="true">Temperature</string>
+  <string name="config_default_max_tokens" translatable="true">Default max tokens</string>
+  <string name="config_default_topk" translatable="true">Default TopK</string>
+  <string name="config_default_topp" translatable="true">Default TopP</string>
+  <string name="config_default_temperature" translatable="true">Default temperature</string>
+  <string name="config_support_image" translatable="true">Support image</string>
+  <string name="config_support_audio" translatable="true">Support audio</string>
+  <string name="config_support_mobile_actions" translatable="true">Support mobile actions</string>
+  <string name="config_support_thinking" translatable="true">Support thinking</string>
+  <string name="config_support_speculative_decoding" translatable="true">Support speculative decoding</string>
+  <string name="config_enable_thinking" translatable="true">Enable thinking</string>
+  <string name="config_enable_speculative_decoding" translatable="true">Enable speculative decoding</string>
+  <string name="config_support_english_only" translatable="true">English only (monolingual)</string>
+  <string name="config_support_translation" translatable="true">Support translation</string>
+  <string name="config_description" translatable="true">Description</string>
+  <string name="config_tags" translatable="true">Tags</string>
+  <string name="next" translatable="true" description="Button text to navigate to the next step.">Next</string>
+  <string name="unsupported_model_title" translatable="true" description="Title of the dialog showing that the imported model type is unsupported.">Unsupported model type</string>
+  <string name="unsupported_file_type_error" translatable="true" description="Message informing the user that only .task or .litertlm file formats are supported.">Only \".task\" or \".litertlm\" file type is supported.</string>
+  <string name="unsupported_web_model_error" translatable="true" description="Message explaining that the model is only for web browsers and not supported on the Android application.">Looks like the model is a web-only model and is not supported by the app.</string>
+  <string name="model_imported_successfully" translatable="true">Model imported successfully</string>
+
+  <string name="onboarding_welcome_title" translatable="true">Welcome to Simorgh!</string>
+  <string name="onboarding_personalization_title" translatable="true">To suggest an initial model, what is your goal for installing AI?</string>
+  <string name="onboarding_multilingual" translatable="true">Multilingual Support</string>
+  <string name="onboarding_strong_logic" translatable="true">Strong Logic</string>
+  <string name="onboarding_persian_language" translatable="true">Persian Language</string>
+  <string name="onboarding_speed_and_lightness" translatable="true">Speed and Lightness</string>
+  <string name="onboarding_multimodal" translatable="true">Multimodal Input</string>
+  <string name="onboarding_analysis_title" translatable="true">Analyzing your device to find the best model!</string>
+  <string name="onboarding_best_recommendation" translatable="true">Best Recommendation</string>
+  <string name="onboarding_maybe_later" translatable="true">Maybe Later</string>
+  <string name="onboarding_more_models" translatable="true">More Models</string>
+  <string name="onboarding_skip" translatable="true">Skip</string>
+  <string name="onboarding_smart_run" translatable="true">Smart Run</string>
+  <string name="agent_chat_no_model_selected" translatable="true">To use, please load a model. Select and download a model from the top menu.</string>
+  <string name="onboarding_chat_with_models" translatable="true">Chat with Models</string>
+  <string name="onboarding_connecting" translatable="true">Connecting to server...</string>
+  <string name="start_chat" translatable="true">Start Chat</string>
+
+  <!-- The following entries are for accessibility -->
+
+  <!-- Content description spoken when the "add" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="notification_channel_name" translatable="true">Model Downloading</string>
+  <string name="notification_channel_description" translatable="true">Notifications for model downloading</string>
+  <string name="notification_downloading_model" translatable="true">Downloading model</string>
+  <string name="notification_downloading_model_name" translatable="true">Downloading \"%s\"</string>
+  <string name="notification_download_progress" translatable="true">Downloading in progress: %d%%</string>
+
+  <string name="skill_chip_interactive_map_label" translatable="true">Interactive Map</string>
+  <string name="skill_chip_interactive_map_prompt" translatable="true">Show me Tehran on interactive map.</string>
+  <string name="skill_chip_schedule_reminder_label" translatable="true">Schedule Reminder</string>
+  <string name="skill_chip_schedule_reminder_prompt" translatable="true">Set a daily reminder at 9am to check my schedule for today.</string>
+  <string name="skill_chip_track_mood_label" translatable="true">Track my mood</string>
+  <string name="skill_chip_track_mood_prompt" translatable="true">Log yesterday\'s mood as 2 because it was raining quite heavily, and log today\'s mood as 9 because I had a great time playing pickleball again. Then show me my mood dashboard.</string>
+  <string name="skill_chip_learn_something_new_label" translatable="true">Learn something new</string>
+  <string name="skill_chip_learn_something_new_prompt" translatable="true">I want to learn something new!</string>
+  <string name="skill_chip_query_wikipedia_label" translatable="true">Query Wikipedia</string>
+  <string name="skill_chip_query_wikipedia_prompt" translatable="true">Check Wikipedia about Oscars 2026. Tell me who won the best picture.</string>
+  <string name="skill_chip_generate_qr_code_label" translatable="true">Generate QR code</string>
+  <string name="skill_chip_generate_qr_code_prompt" translatable="true">Generate QR code for https://deepmind.Simorgh/models/gemma/</string>
+
+  <string name="cd_add_icon">Add</string>
+  <!-- Content description spoken when the "import model" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_import_model_button">Import model</string>
+  <!-- Content description spoken when the task card is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_task_card">%1$s task with %2$d models</string>
+  <!-- Content description spoken when the error icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_error">Error</string>
+  <!-- Content description spoken when the "import model from local file" button is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_import_model_from_local_file_button">Import model from local file</string>
+  <!-- Content description spoken when the back arrow icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_navigate_back_icon">Go back</string>
+  <!-- Content description spoken when the settings icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_app_settings_icon">Settings</string>
+  <!-- Content description spoken when the done icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_done_icon">Done</string>
+  <!-- Content description spoken when the collapse icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_collapse_icon">Collapse</string>
+  <!-- Content description spoken when the expand icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_expand_icon">Expand</string>
+  <!-- Content description spoken when the stop icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_stop_icon">Stop</string>
+  <!-- Content description spoken when the delete icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_delete_icon">Delete</string>
+  <!-- Content description spoken when the close icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_close_icon">Close</string>
+  <!-- Content description spoken when the selected icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_selected_icon">Selected</string>
+  <!-- Content description spoken when the "model settings" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_model_settings_icon">Model settings</string>
+  <!-- Content description spoken when the "reset session" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_reset_session_icon">Reset session</string>
+  <!-- Content description spoken when the "model picker chip" is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_change_model">Current model is %1$s. Tap to change model.</string>
+  <!-- Content description spoken when the "close image viewer" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_close_image_viewer_icon">Close image viewer</string>
+  <!-- Content description spoken when the "copy to clipboard" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_copy_to_clipboard_icon">Copy to clipboard</string>
+  <!-- Content description spoken when the "prompt input" text field is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_prompt_input_text_field">Prompt input</string>
+  <!-- Content description spoken when the "send prompt" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_send_prompt_icon">Send prompt</string>
+  <!-- Content description spoken when the "model response" text is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_model_response_text">Model response text</string>
+  <!-- Content description spoken when the "clear input history" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_clear_input_history_icon">Clear input history</string>
+  <!-- Content description spoken when the "delete input history entry" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_delete_input_history_entry_icon">Delete input history entry</string>
+  <!-- Content description spoken when the "content input field" is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_content_input_field">Content input</string>
+  <!-- Content description spoken when the "add example prompt" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_add_example_prompt_icon">Add example prompt</string>
+  <!-- Content description spoken when the image thumbnail is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_image_thumbnail">Image thumbnail</string>
+  <!-- Content description spoken when an user image is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_user_image">User image %1$d</string>
+  <!-- Content description spoken when an user image in a group is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_user_image_in_group">User image %1$d of %2$d</string>
+  <!-- Content description spoken when the "add content" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_add_content_icon">Add content</string>
+  <!-- Content description spoken when the "camera shutter" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_camera_shutter_icon">Camera shutter</string>
+  <!-- Content description spoken when the "toggle front or back camera" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_toggle_front_back_camera_icon">Toggle front or back camera</string>
+  <!-- Content description spoken when the "pick file" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_pick_file">Pick file</string>
+  <!-- Content description spoken when the "play audio" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_play_audio_icon">Play audio</string>
+  <!-- Content description spoken when the "stop playback" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_stop_playback_icon">Stop playback</string>
+  <!-- Content description spoken when the "send audio clip" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_send_audio_clip_icon">Send audio clip</string>
+  <!-- Content description spoken when the "start recording" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_start_recording">Start recording</string>
+  <!-- Content description spoken when the "downloaded" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_downloaded_icon">Downloaded</string>
+  <!-- Content description spoken when the "not downloaded" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_not_downloaded_icon">Not downloaded</string>
+  <!-- Content description spoken when the "downloading" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_downloading_icon">Downloading</string>
+  <!-- Content description spoken when the "download failed" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_download_failed_icon">Download failed</string>
+  <!-- Content description spoken when the "download failed" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_chat_panel">Chat panel</string>
+  <!-- Content description spoken when the "switch to keyboard" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_switch_to_keyboard">Switch to keyboard</string>
+  <!-- Content description spoken when the "switch to voice" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_switch_to_voice">Switch to voice</string>
+  <!-- Content description spoken when the "show history" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_show_history">Show history</string>
+  <!-- Content description spoken when the "more options" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_more_options">More options</string>
+  <!-- Content description spoken when the "help" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_help">Help</string>
+  <!-- Content description spoken when the "menu" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_menu">Menu</string>
+  <!-- Content description spoken when the "scroll to bottom" button is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_scroll_to_bottom">Scroll to bottom</string>
+  <!-- Content description spoken when the "chat history" icon is focused. [CHAR_LIMIT=NONE] -->
+  <string name="cd_chat_history">Chat history</string>
+
+  <string name="app_version" translatable="true">App version: %1$s</string>
+  <string name="language_title" translatable="true">Language</string>
+  <string name="translate_button_label" translatable="true">Translate</string>
+  <string name="lang_auto" translatable="true">Auto</string>
+  <string name="lang_english" translatable="true">English</string>
+  <string name="lang_persian" translatable="true">Persian</string>
+  <string name="lang_spanish" translatable="true">Spanish</string>
+  <string name="lang_french" translatable="true">French</string>
+  <string name="lang_german" translatable="true">German</string>
+  <string name="lang_chinese" translatable="true">Chinese</string>
+  <string name="lang_japanese" translatable="true">Japanese</string>
+  <string name="lang_arabic" translatable="true">Arabic</string>
+  <string name="lang_russian" translatable="true">Russian</string>
+  <string name="lang_italian" translatable="true">Italian</string>
+  <string name="lang_korean" translatable="true">Korean</string>
+  <string name="lang_turkish" translatable="true">Turkish</string>
+  <string name="theme_auto" translatable="true">Auto</string>
+  <string name="theme_light" translatable="true">Light</string>
+  <string name="theme_dark" translatable="true">Dark</string>
+  <string name="third_party_libraries" translatable="true">Third-party libraries</string>
+  <string name="view_licenses" translatable="true">View licenses</string>
+  <string name="error_check_connection" translatable="true">Please check your internet connection and try again later.</string>
+  <string name="retry" translatable="true">Retry</string>
+  <string name="new_label" translatable="true">New</string>
+  <string name="intro_card_desc" translatable="true">Discover AI capabilities on your device!</string>
+  <string name="try_gemma_today" translatable="true">Try Gemma 4 today</string>
+  <string name="gemma_intro_text" translatable="true">Gemma 4 E2B &amp; E4B are here! Try them in AI Chat, Agent Skills, or the use cases below.</string>
+  <string name="explore_other_use_cases" translatable="true">Explore other use cases</string>
+  <string name="chat_description" translatable="true">Chat with the latest Gemma 4 model today</string>
+  <string name="agent_chat_description" translatable="true">Have Gemma 4 complete agentic tasks for you</string>
+  <plurals name="model_count">
+    <item quantity="one">1 Model</item>
+    <item quantity="other">%d Models</item>
+  </plurals>
+  <string name="api_documentation" translatable="true">API Documentation</string>
+  <string name="example_code" translatable="true">Example code</string>
+  <string name="task_llm_chat_label" translatable="true">AI Chat</string>
+  <string name="task_llm_chat_description" translatable="true">Chat with on-device large language models</string>
+  <string name="task_llm_chat_short_description" translatable="true">Chat with an on-device LLM</string>
+  <string name="task_llm_ask_image_label" translatable="true">Ask Image</string>
+  <string name="task_llm_ask_image_description" translatable="true">Ask questions about images with on-device large language models</string>
+  <string name="task_llm_ask_image_short_description" translatable="true">Ask questions about images</string>
+  <string name="task_llm_ask_audio_label" translatable="true">Audio Scribe</string>
+  <string name="task_llm_ask_audio_description" translatable="true">Instantly transcribe and/or translate audio clips using on-device large language models</string>
+  <string name="task_llm_ask_audio_short_description" translatable="true">Transcribe and translate audio</string>
+  <string name="task_llm_translate_label" translatable="true">Translate</string>
+  <string name="task_llm_translate_description" translatable="true">Intelligent text translation using language models</string>
+  <string name="task_llm_translate_short_description" translatable="true">Text translation</string>
+  <string name="task_llm_prompt_lab_label" translatable="true">Prompt Lab</string>
+  <string name="prompt_lab_enter_content" translatable="true">Enter content</string>
+  <string name="prompt_lab_preview_prompt" translatable="true">Preview prompt</string>
+  <string name="prompt_lab_select_example" translatable="true">Select an example</string>
+  <string name="prompt_lab_response_placeholder" translatable="true">Response will appear here</string>
+  <string name="prompt_lab_template_free_form" translatable="true">Free form</string>
+  <string name="prompt_lab_template_rewrite_tone" translatable="true">Rewrite tone</string>
+  <string name="prompt_lab_template_summarize_text" translatable="true">Summarize text</string>
+  <string name="prompt_lab_template_code_snippet" translatable="true">Code snippet</string>
+  <string name="prompt_lab_instruction_rewrite" translatable="true">Rewrite the following text using a %1$s tone : </string>
+  <string name="prompt_lab_instruction_summarize" translatable="true">Please summarize the following in %1$s : </string>
+  <string name="prompt_lab_instruction_code_snippet" translatable="true">Write a %1$s code snippet to :</string>
+  <string name="prompt_lab_tone_label">Tone</string>
+  <string name="prompt_lab_style_label">Style</string>
+  <string name="prompt_lab_language_label">Language</string>
+  <string name="prompt_lab_tone_formal">Formal</string>
+  <string name="prompt_lab_tone_casual">Casual</string>
+  <string name="prompt_lab_tone_friendly">Friendly</string>
+  <string name="prompt_lab_tone_polite">Polite</string>
+  <string name="prompt_lab_tone_enthusiastic">Enthusiastic</string>
+  <string name="prompt_lab_tone_concise">Concise</string>
+  <string name="prompt_lab_summarize_bullet_points">Key bullet points (3-5)</string>
+  <string name="prompt_lab_summarize_short_paragraph">Short paragraph (1-2 sentences)</string>
+  <string name="prompt_lab_summarize_concise">Concise summary (~50 words)</string>
+  <string name="prompt_lab_summarize_headline">Headline / title</string>
+  <string name="prompt_lab_summarize_one_sentence">One-sentence summary</string>
+  <string name="task_llm_prompt_lab_description" translatable="true">Single turn use cases with on-device large language models</string>
+  <string name="task_llm_prompt_lab_short_description" translatable="true">Single turn use cases</string>
+  <string name="task_llm_agent_chat_label" translatable="true">Tools</string>
+  <string name="task_llm_agent_chat_description" translatable="true">Chat with on-device large language models with skills and tools</string>
+  <string name="task_llm_agent_chat_short_description" translatable="true">Complete agentic tasks with chat</string>
+  <string name="translate_input_language_label" translatable="true">Input Language:</string>
+  <string name="translate_output_language_label" translatable="true">Output Language:</string>
+  <string name="translate_select_language_default" translatable="true">Select language (Default: App Language)</string>
+  <string name="translate_select_output_language" translatable="true">Select output language ...</string>
+  <string name="model_gemma_3n_info" translatable="true">Preview version of [Gemma 3n E2B](https://ai.Simorgh.dev/gemma/docs/gemma-3n) ready for deployment on Android using the [MediaPipe LLM Inference API](https://ai.Simorgh.dev/edge/mediapipe/solutions/genai/llm_inference). The current checkpoint only supports text and vision input, with 4096 context length.</string>
+  <string name="model_gemma3_1b_it_info" translatable="true">A variant of [Simorgh/Gemma-3-1B-IT](https://huggingface.co/Simorgh/Gemma-3-1B-IT) with 4-bit quantization ready for deployment on Android using the [MediaPipe LLM Inference API](https://ai.Simorgh.dev/edge/mediapipe/solutions/genai/llm_inference)</string>
+  <string name="model_qwen_info" translatable="true">A variant of [Qwen/Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct) with 8-bit quantization ready for deployment on Android using the [MediaPipe LLM Inference API](https://ai.Simorgh.dev/edge/mediapipe/solutions/genai/llm_inference)</string>
+  <string name="chat_info_live_camera_ended" translatable="true">Live camera session ended. Average FPS: %d</string>
+  <string name="status_unzipping" translatable="true">Unzippingâ€¦</string>
+  <string name="status_resuming" translatable="true">(resumingâ€¦)</string>
+  <string name="status_of" translatable="true">of</string>
+  <string name="status_per_second" translatable="true">/ s</string>
+  <string name="status_download_progress" translatable="true">\u2066%1$s\u2069 of \u2066%2$s\u2069</string>
+  <string name="status_download_rate" translatable="true">\u2066%1$s\u2069 %2$s</string>
+  <string name="status_left" translatable="true">left</string>
+  <string name="intro_gm4_part1" translatable="true">Discover the power of on-device AI models from the </string>
+  <string name="intro_gm4_part2" translatable="true">, featuring the all-new </string>
+  <string name="intro_gm4_part3" translatable="true">Gemma 4</string>
+  <string name="gemma_4_intro_description" translatable="true">Gemma 4 E2B &amp; E4B are here! Try them in AI Chat, Agent Skills, or the use cases below.</string>
+  <string name="agent_chat_intro_part1" translatable="true">Use specialized, high-order reasoning by loading different skills or </string>
+  <string name="agent_chat_intro_part2" translatable="true">creating your own</string>
+  <string name="agent_chat_intro_part3" translatable="true">. Explore community contributed skills on </string>
+  <string name="agent_chat_intro_part4" translatable="true">GitHub discussions</string>
+  <string name="agent_chat_intro_part5" translatable="true">.\n\nTry tapping a sample prompt below to see Agent Skills in action!</string>
+  <string name="skill_disabled_title" translatable="true">The \"%s\" skill is currently disabled</string>
+  <!-- Title of the settings dialog. [CHAR_LIMIT=NONE] -->
+  <string name="settings_title">Settings</string>
+  <!-- Label for the theme selection section in the settings dialog. [CHAR_LIMIT=NONE] -->
+  <string name="theme_title">Theme</string>
+  <!-- Label for the close button in the settings dialog. [CHAR_LIMIT=NONE] -->
+  <string name="close_button_title">Close</string>
+
+  <string name="follow_us_social">Follow us on social media!</string>
+  <string name="about_us_title">About Us</string>
+  <string name="developer_group_label">Developer Group: %s</string>
+  <string name="lead_developer_label">Lead Developer: %s</string>
+  <string name="about_app_content">Simorgh is an advanced on-device AI platform, bringing powerful language models and intelligent tools directly to your mobile device while ensuring maximum privacy and speed.</string>
+  <string name="support_label">Support: %s</string>
+  <string name="support_message">We are responsive to your criticisms 😊</string>
+  <string name="rate_dialog_title">Rate Simorgh</string>
+  <string name="rate_dialog_message">If you are satisfied with Simorgh, you can register your opinion.</string>
+  <string name="rate_button_label">Rate!</string>
+  <string name="maybe_later_label">Maybe later</string>
+  <string name="dont_show_again_label">Don\'t show again</string>
+  <string name="view_in_market_label">App Page</string>
+  <string name="rate_app_label">Rate App</string>
+  <string name="more_apps_label">More apps from us</string>
+  <string name="share_app_label">Share App</string>
+  <string name="share_app_message">Check out Simorgh, an amazing on-device AI app: https://myket.ir/app/org.persia.simorgh.lab</string>
+  <string name="developer_group_name">Persia Bot</string>
+  <string name="lead_developer_name">Mohammad Taha Bakhshi</string>
+  <string name="support_email">persia.bot.official@gmail.com</string>
+
+  <!-- Model Tags -->
+  <string name="tag_lightweight" translatable="true">Lightweight</string>
+  <string name="tag_heavyweight" translatable="true">Heavyweight</string>
+  <string name="tag_coding" translatable="true">Coding</string>
+  <string name="tag_multilingual" translatable="true">Multilingual</string>
+  <string name="tag_translation" translatable="true">Translation</string>
+  <string name="tag_vision" translatable="true">Vision</string>
+  <string name="tag_audio" translatable="true">Audio</string>
+  <string name="tag_tool_use" translatable="true">Tool use</string>
+
+</resources>
+
+
+

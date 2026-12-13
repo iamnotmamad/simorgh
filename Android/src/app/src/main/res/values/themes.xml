@@ -1,0 +1,15 @@
+﻿<!-- ØªØºÛŒÛŒØ± Theme.Simorgh Ø¨Ù‡ ÛŒÚ© DayNight Material3 Ùˆ ØªÙ†Ø¸ÛŒÙ… windowBackground -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.Simorgh" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Ù¾Ù†Ø¬Ø±Ù‡Ù” Ø§ÙˆÙ„ÛŒÙ‡ Ù‡Ù†Ú¯Ø§Ù… launch Ø§Ø² Ø±Ù†Ú¯ Ø³Ø·Ø­ ØªÙ… Ø§Ø³ØªÙØ§Ø¯Ù‡ Ú©Ù†Ø¯ -->
+        <item name="android:windowBackground">?attr/colorSurface</item>
+        <!-- (Ø§Ø®ØªÛŒØ§Ø±ÛŒ) Ø§Ú¯Ø± Ø§Ø² splash Ø§Ø³ØªÙØ§Ø¯Ù‡ Ù…ÛŒâ€ŒÚ©Ù†ÛŒØ¯ØŒ Ø§ÛŒÙ† Ù‡Ù… Ù‡Ù…Ø³Ø§Ù† Ø´ÙˆØ¯ -->
+        <item name="windowSplashScreenBackground">?attr/colorSurface</item>
+    </style>
+
+    <!-- Ø§Ú¯Ø± Ù†ÛŒØ§Ø² Ø¨Ù‡ Ø³Ø§ÛŒØ± styleÙ‡Ø§ÛŒ Ù‚Ø¨Ù„ÛŒ Ø¯Ø§Ø±ÛŒØ¯ Ø¢Ù†Ù‡Ø§ Ø±Ø§ Ù‡Ù… Ù†Ú¯Ù‡ Ø¯Ø§Ø±ÛŒØ¯ -->
+    <style name="Theme.Simorgh.OssLicenses" parent="Theme.AppCompat.Light.DarkActionBar">
+        <item name="android:windowOptOutEdgeToEdgeEnforcement" tools:targetApi="35">true</item>
+    </style>
+</resources>
+

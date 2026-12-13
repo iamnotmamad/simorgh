@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a bug in Simorgh
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do **not** include passwords, keystore files,
+        API keys, or other secrets in your report.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: e.g. 2.6 (check Settings / About in the app)
+      placeholder: "2.6"
+  - type: input
+    id: device
+    attributes:
+      label: Device & Android version
+      placeholder: e.g. Pixel 8, Android 15
+  - type: textarea
+    id: model
+    attributes:
+      label: Model used (if relevant)
+      description: Model name and how it was obtained (download / import).
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / screenshots
+      description: Paste relevant logcat lines or attach screenshots. Remove any personal data first.

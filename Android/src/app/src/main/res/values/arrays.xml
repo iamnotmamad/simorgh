@@ -1,0 +1,9 @@
+<resources>
+  <!-- Names of the available theme overrides, shown in the settings dialog. -->
+  <string-array name="theme_names">
+    <item>System default</item>
+    <item>Light</item>
+    <item>Dark</item>
+  </string-array>
+</resources>
+
