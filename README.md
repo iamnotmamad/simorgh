@@ -18,6 +18,12 @@
   <b>English</b> | <a href="README.fa.md">فارسی</a>
 </p>
 
+<p align="center">
+  <a href="https://cafebazaar.ir/app/org.persia.simorgh.lab"><img src="docs/store-badges/cafebazaar-logo.png" height="40" alt="Cafe Bazaar logo" style="vertical-align: middle;"> <b>Cafe Bazaar</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://myket.ir/app/org.persia.simorgh.lab"><img src="docs/store-badges/myket-logo.png" height="40" alt="Myket logo" style="vertical-align: middle;"> <b>Myket</b></a>
+</p>
+
 Simorgh is an independent on-device AI app for Android, designed from the ground up
 around a Persian-first (Farsi UI, RTL) user experience — with agent chat, a skills
 system, and MCP tool support built in.

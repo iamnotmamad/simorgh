@@ -24,6 +24,12 @@
   <img src="https://img.shields.io/badge/Android-minSdk%2028-brightgreen.svg" alt="اندروید، حداقل نسخه ۲۸">
 </p>
 
+<p align="center">
+  <a href="https://cafebazaar.ir/app/org.persia.simorgh.lab"><img src="docs/store-badges/cafebazaar-logo.png" height="40" alt="لوگوی کافه‌بازار" style="vertical-align: middle;"> <b>دریافت از کافه‌بازار</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://myket.ir/app/org.persia.simorgh.lab"><img src="docs/store-badges/myket-logo.png" height="40" alt="لوگوی مایکت" style="vertical-align: middle;"> <b>دریافت از مایکت</b></a>
+</p>
+
 <div dir="rtl" markdown="1">
 
 ## ویژگی‌ها

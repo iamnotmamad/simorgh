@@ -28,6 +28,9 @@ Android/src/app/release/
 # Local configuration (Android SDK path etc.)
 local.properties
 
+# Local publish helper (kept on the maintainer's machine only)
+publish.sh
+
 # --- Secrets: NEVER commit these (this repo is public) ---
 keystore.properties
 *.keystore
