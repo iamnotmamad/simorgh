@@ -24,6 +24,8 @@
   <a href="https://myket.ir/app/org.persia.simorgh.lab"><img src="docs/store-badges/myket-logo.png" height="40" alt="Myket logo" style="vertical-align: middle;"> <b>Myket</b></a>
 </p>
 
+نسخه پایدار سیمرغ رو از کافه‌بازار (https://cafebazaar.ir/app/org.persia.simorgh.lab) یا مایکت (https://myket.ir/app/org.persia.simorgh.lab) بگیر. سورس فعلاً باگ منطقی داره؛ برای استفاده روزمره نسخه فروشگاه رو نصب کن.
+
 Simorgh is an independent on-device AI app for Android, designed from the ground up
 around a Persian-first (Farsi UI, RTL) user experience — with agent chat, a skills
 system, and MCP tool support built in.
