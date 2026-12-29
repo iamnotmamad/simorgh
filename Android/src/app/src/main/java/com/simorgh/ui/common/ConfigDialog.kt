@@ -351,13 +351,38 @@ fun LabelRow(config: LabelConfig, values: SnapshotStateMap<String, Any>) {
 }
 
 /** Helper function to format the value for text field display. */
-private fun getTextFieldDisplayValue(valueType: ValueType, value: Float): String {
+internal fun getTextFieldDisplayValue(valueType: ValueType, value: Float): String {
   return when (valueType) {
     ValueType.INT -> value.toInt().toString()
     ValueType.FLOAT,
-    ValueType.DOUBLE -> String.format(Locale.getDefault(), "%.1f", value)
+    // Locale.US: the text field parses with toFloatOrNull(), which rejects the Persian
+    // digits/decimal separator a fa-IR locale produces, so the value could not be edited.
+    ValueType.DOUBLE -> String.format(Locale.US, "%.1f", value)
     else -> value.toString()
   }
+}
+
+/**
+ * Parses a typed slider value, accepting Persian/Arabic digits.
+ *
+ * The display side is pinned to Locale.US (see getTextFieldDisplayValue),
+ * but the input side was not: a Persian keyboard produces ۰-۹ (and ٫ as the
+ * decimal separator), which toFloatOrNull() rejects, so typing e.g. ۵۰ for
+ * TopK silently kept the old value while the field showed ۵۰ and tapping OK
+ * saved the old value. Normalize digits/separators first, like the SMS
+ * recipient normalization in IntentHandler. NaN stays rejected.
+ */
+private fun parseConfigNumberInput(text: String): Float? {
+  val normalized =
+    text.trim().map { ch ->
+      when (ch) {
+        in '۰'..'۹' -> '0' + (ch - '۰')
+        in '٠'..'٩' -> '0' + (ch - '٠')
+        '٫' -> '.'
+        else -> ch
+      }
+    }.joinToString("").replace("٬", "")
+  return normalized.toFloatOrNull()?.takeIf { !it.isNaN() }
 }
 
 /** Composable function for a row with a label, a slider, and a text input field. */
@@ -374,11 +399,26 @@ fun NumberSliderRow(config: NumberSliderConfig, values: SnapshotStateMap<String,
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      val value = (values[config.key.label] as Number).toFloat()
+      // Defensive: a stored/default value outside the slider range (or an
+      // inverted range from model metadata) must not crash the Slider,
+      // which throws when value is outside valueRange.
+      val rangeMin = minOf(config.sliderMin, config.sliderMax)
+      val rangeMax = maxOf(config.sliderMin, config.sliderMax)
+      val value = (values[config.key.label] as Number).toFloat().coerceIn(rangeMin, rangeMax)
       var textFieldValue by remember { mutableStateOf(getTextFieldDisplayValue(config.valueType, value)) }
+      var isFocused by remember { mutableStateOf(false) }
 
-      // Synchronize text field value with slider value changes.
-      LaunchedEffect(value) { textFieldValue = getTextFieldDisplayValue(config.valueType, value) }
+      // Synchronize text field value with slider value changes, but never
+      // while the user is typing in it: typing "1" for a float config set the
+      // value to 1.0 and this effect rewrote the field to "1.0", so the next
+      // "." and digit produced "1.0.5" and a fractional value could not be
+      // typed at all. Resync when focus leaves so the field shows the
+      // clamped/formatted value again.
+      LaunchedEffect(value, isFocused) {
+        if (!isFocused) {
+          textFieldValue = getTextFieldDisplayValue(config.valueType, value)
+        }
+      }
 
       Slider(
         value = value,
@@ -386,12 +426,11 @@ fun NumberSliderRow(config: NumberSliderConfig, values: SnapshotStateMap<String,
           values[config.key.label] =
             convertValueToTargetType(value = newValue, valueType = config.valueType)
         },
-        valueRange = config.sliderMin..config.sliderMax,
+        valueRange = rangeMin..rangeMax,
         modifier = Modifier.weight(1f),
       )
 
       val focusRequester = remember { FocusRequester() }
-      var isFocused by remember { mutableStateOf(false) }
 
       BasicTextField(
         value = textFieldValue,
@@ -400,10 +439,18 @@ fun NumberSliderRow(config: NumberSliderConfig, values: SnapshotStateMap<String,
           textFieldValue = newValue
 
           // Try to update the shared config value state if the input is valid.
-          val parsedValue = newValue.toFloatOrNull()
-          if (parsedValue != null && parsedValue in config.sliderMin..config.sliderMax) {
+          // Clamp an out-of-range typed value the way onDone does: only
+          // accepting in-range input meant typing e.g. 999 for TopK (max 100)
+          // and tapping OK saved the old value while the field showed 999.
+          // NaN (pasteable, and toFloatOrNull parses it) would pass through
+          // coerceIn into the saved config, so it is rejected outright.
+          val parsedValue = parseConfigNumberInput(newValue)
+          if (parsedValue != null) {
             values[config.key.label] =
-              convertValueToTargetType(value = parsedValue, valueType = config.valueType)
+              convertValueToTargetType(
+                value = parsedValue.coerceIn(rangeMin, rangeMax),
+                valueType = config.valueType,
+              )
           }
         },
         modifier =
@@ -430,8 +477,11 @@ fun NumberSliderRow(config: NumberSliderConfig, values: SnapshotStateMap<String,
           KeyboardActions(
             onDone = {
               // Optional: Ensure the final value is within bounds and properly formatted when done.
-              val finalValue = textFieldValue.toFloatOrNull() ?: value
-              val clampedValue = finalValue.coerceIn(config.sliderMin, config.sliderMax)
+              // "NaN" parses successfully, so ?: did not catch it and
+              // coerceIn(NaN) saved NaN as e.g. the temperature.
+              val finalValue =
+                parseConfigNumberInput(textFieldValue) ?: value
+              val clampedValue = finalValue.coerceIn(rangeMin, rangeMax)
               values[config.key.label] =
                 convertValueToTargetType(value = clampedValue, valueType = config.valueType)
               textFieldValue = getTextFieldDisplayValue(config.valueType, clampedValue)
@@ -519,6 +569,10 @@ fun BottomSheetSelectorRow(
   var showSheet by remember { mutableStateOf(false) }
   val sheetState = rememberModalBottomSheetState()
   val scope = rememberCoroutineScope()
+  // Bumped on open, dismiss and each selection so a delayed hide from a
+  // superseded selection (or a sheet dismissed and reopened meanwhile)
+  // cannot close the current sheet.
+  var sheetGeneration by remember { mutableIntStateOf(0) }
 
   if (config.options.isEmpty()) {
     return
@@ -543,7 +597,10 @@ fun BottomSheetSelectorRow(
         Modifier.fillMaxWidth()
           .clip(RoundedCornerShape(8.dp))
           .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-          .clickable { showSheet = true }
+          .clickable {
+            sheetGeneration++
+            showSheet = true
+          }
           .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
       Text(
@@ -561,7 +618,13 @@ fun BottomSheetSelectorRow(
   }
 
   if (showSheet) {
-    ModalBottomSheet(onDismissRequest = { showSheet = false }, sheetState = sheetState) {
+    ModalBottomSheet(
+      onDismissRequest = {
+        sheetGeneration++
+        showSheet = false
+      },
+      sheetState = sheetState,
+    ) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -586,11 +649,14 @@ fun BottomSheetSelectorRow(
                     selectedOption = option
                     values[config.key.label] = option.label
                     onSelected(option)
+                    val generation = ++sheetGeneration
                     scope.launch {
                       delay(200)
-                      sheetState.hide()
+                      if (generation == sheetGeneration) {
+                        sheetState.hide()
+                      }
                     }.invokeOnCompletion {
-                      if (!sheetState.isVisible) {
+                      if (generation == sheetGeneration && !sheetState.isVisible) {
                         showSheet = false
                       }
                     }

@@ -8,8 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.compose.ManagedActivityResultLauncher
@@ -51,6 +53,7 @@ import com.simorgh.ui.modelmanager.ModelManagerViewModel
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlinx.coroutines.CoroutineDispatcher
@@ -146,7 +149,7 @@ fun getDistinctiveColor(index: Int): Color {
       Color(0xffffd8b1),
       Color(0xff000075),
     )
-  return colors[index % colors.size]
+  return colors[Math.floorMod(index, colors.size)]
 }
 
 fun Context.createTempPictureUri(
@@ -180,13 +183,57 @@ fun checkNotificationPermissionAndStartDownload(
     else -> {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      } else {
+        // POST_NOTIFICATIONS does not exist before Android 13, so
+        // checkSelfPermission always reports it as denied there and the
+        // download would never start on Android 9-12. No permission is
+        // needed on those versions; start the download directly.
+        modelManagerViewModel.downloadModel(task = task, model = model)
       }
     }
   }
 }
 
 fun ensureValidFileName(fileName: String): String {
-  return fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+  // Keep Unicode letters/digits so Persian model file names survive instead of all
+  // collapsing to the same "____.task" (which made distinct imports overwrite each
+  // other). Everything else, including path separators, becomes "_".
+  var sanitized = fileName.trim().replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
+  // A name of only dots ("." / "..") or an empty name (provider gave no display
+  // name, URL ended in "/") would point at the imports directory itself and crash
+  // the import when opening the output stream. Leading dots also hide the file.
+  sanitized = sanitized.trimStart('.')
+  if (sanitized.isEmpty()) {
+    return "imported_model"
+  }
+  // Cap the length (preserving the extension) so a very long display name does not
+  // fail with ENAMETOOLONG on the 255-byte filesystem limit. The cap is in UTF-8
+  // bytes, not chars: 120 Persian chars are ~240 bytes and 120 CJK chars ~360,
+  // and the import first writes "<name>.<uuid>.tmp" (+41 bytes), so a char cap
+  // still let long non-ASCII names fail the import. 180 bytes leaves room for
+  // that temporary suffix.
+  val maxBytes = 180
+  if (sanitized.toByteArray(Charsets.UTF_8).size > maxBytes) {
+    val extension = sanitized.substringAfterLast('.', "")
+    val suffix =
+      if (extension.isNotEmpty() && extension.length <= 16) ".$extension" else ""
+    val base = if (suffix.isEmpty()) sanitized else sanitized.dropLast(suffix.length)
+    var budget = maxBytes - suffix.toByteArray(Charsets.UTF_8).size
+    val truncated = StringBuilder()
+    var i = 0
+    while (i < base.length) {
+      val codePoint = Character.codePointAt(base, i)
+      val charCount = Character.charCount(codePoint)
+      val charBytes =
+        base.substring(i, i + charCount).toByteArray(Charsets.UTF_8).size
+      if (charBytes > budget) break
+      truncated.append(base, i, i + charCount)
+      budget -= charBytes
+      i += charCount
+    }
+    sanitized = truncated.toString() + suffix
+  }
+  return sanitized
 }
 
 @Composable
@@ -361,6 +408,29 @@ fun rememberDelayedAnimationProgress(
   return progress
 }
 
+// Share/copy used one fixed cache file ("shared_image.png" /
+// "copied_image.png"): the receiving app and the clipboard read the URI
+// lazily, so sharing or copying a second image overwrote the first one's
+// file and the earlier target pasted/received the wrong picture. Give
+// every share/copy its own file, and prune day-old leftovers so the cache
+// does not grow without bound.
+private fun uniqueImageCacheFile(cachePath: File, fileName: String): File {
+  val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+  cachePath.listFiles()?.forEach { file ->
+    if (file.isFile && file.lastModified() < cutoff) {
+      file.delete()
+    }
+  }
+  val dotIndex = fileName.lastIndexOf('.')
+  val uniqueName =
+    if (dotIndex > 0) {
+      fileName.substring(0, dotIndex) + "_" + UUID.randomUUID() + fileName.substring(dotIndex)
+    } else {
+      fileName + "_" + UUID.randomUUID()
+    }
+  return File(cachePath, uniqueName)
+}
+
 suspend fun Context.shareBitmap(
   bitmap: Bitmap,
   fileName: String = "shared_image.png",
@@ -370,7 +440,7 @@ suspend fun Context.shareBitmap(
     try {
       val cachePath = File(cacheDir, "images")
       cachePath.mkdirs()
-      val tempFile = File(cachePath, fileName)
+      val tempFile = uniqueImageCacheFile(cachePath, fileName)
       FileOutputStream(tempFile).use { outputStream ->
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
       }
@@ -395,23 +465,29 @@ suspend fun Context.copyBitmapToClipboard(
   bitmap: Bitmap,
   fileName: String = "copied_image.png",
   dispatcher: CoroutineDispatcher = Dispatchers.IO,
-) {
-  withContext(dispatcher) {
+): Boolean {
+  // Callers showed "copied" unconditionally while every failure was
+  // swallowed here; report the real outcome instead.
+  return withContext(dispatcher) {
     try {
       val cachePath = File(cacheDir, "images")
       cachePath.mkdirs()
-      val tempFile = File(cachePath, fileName)
-      FileOutputStream(tempFile).use { outputStream ->
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
-      }
+      val tempFile = uniqueImageCacheFile(cachePath, fileName)
+      val compressed =
+        FileOutputStream(tempFile).use { outputStream ->
+          bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+        }
+      if (!compressed) return@withContext false
       val contentUri =
         FileProvider.getUriForFile(this@copyBitmapToClipboard, "$packageName.provider", tempFile)
       val clipboard =
         getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
       val clip = ClipData.newUri(contentResolver, "Image", contentUri)
       clipboard.setPrimaryClip(clip)
+      true
     } catch (e: Exception) {
       Log.e(TAG, "Failed to copy bitmap to clipboard", e)
+      false
     }
   }
 }
@@ -422,6 +498,30 @@ suspend fun Context.saveBitmapToMediaStore(
   dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): Boolean {
   return withContext(dispatcher) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      // minSdk is 28 and the app holds no WRITE_EXTERNAL_STORAGE permission,
+      // so a MediaStore insert always failed on Android 9 and saving a chat
+      // image silently did nothing. The app-specific Pictures directory
+      // needs no permission; scanning it makes the image show in galleries.
+      return@withContext try {
+        val dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: return@withContext false
+        dir.mkdirs()
+        val file = File(dir, fileName)
+        val success =
+          FileOutputStream(file).use { outputStream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+          }
+        if (success) {
+          MediaScannerConnection.scanFile(this@saveBitmapToMediaStore, arrayOf(file.absolutePath), arrayOf("image/png"), null)
+        } else {
+          file.delete()
+        }
+        success
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to save bitmap on Android 9", e)
+        false
+      }
+    }
     val resolver: ContentResolver = contentResolver
     val imageCollection: Uri =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

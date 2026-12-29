@@ -64,6 +64,20 @@ val SOC =
     })
     .lowercase()
 
+/**
+ * True only for https URLs whose host is exactly huggingface.co. A prefix check
+ * would also match https://huggingface.co.evil.com or
+ * https://huggingface.co@evil.com and leak the HF access token to a third party.
+ */
+fun isHuggingFaceUrl(url: String): Boolean =
+  try {
+    val uri = java.net.URI(url)
+    uri.scheme.equals("https", ignoreCase = true) &&
+      uri.host.equals("huggingface.co", ignoreCase = true)
+  } catch (e: Exception) {
+    false
+  }
+
 // URLs for Agent Skills.
 object AgentSkillsURLs {
   const val REPOSITORY = "https://github.com/simorgh-app/gallery/tree/main/skills"

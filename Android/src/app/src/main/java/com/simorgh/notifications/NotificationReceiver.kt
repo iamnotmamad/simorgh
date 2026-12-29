@@ -32,13 +32,20 @@ class NotificationReceiver : BroadcastReceiver() {
         ?: DEFAULT_CHANNEL_NAME
 
     try {
-      // Create the intent for when tapping the notification
+      // Create the intent for when tapping the notification. Scope it to this app
+      // so another app claiming the simorgh scheme cannot intercept the tap, and
+      // fall back to the launcher intent when there is no deeplink: an ACTION_VIEW
+      // with no data resolves to nothing (or a chooser) when tapped.
       val contentIntent =
-        Intent(Intent.ACTION_VIEW).apply {
-          if (deeplink.isNotEmpty()) {
-            data = deeplink.toUri()
+        if (deeplink.isNotEmpty()) {
+          Intent(Intent.ACTION_VIEW, deeplink.toUri()).apply {
+            setPackage(context.packageName)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
           }
-          flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        } else {
+          (context.packageManager.getLaunchIntentForPackage(context.packageName)
+              ?: Intent(Intent.ACTION_MAIN).setPackage(context.packageName))
+            .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP }
         }
 
       val pendingIntent =
@@ -67,7 +74,11 @@ class NotificationReceiver : BroadcastReceiver() {
           .setContentIntent(pendingIntent)
           .setPriority(NotificationCompat.PRIORITY_HIGH)
 
-      notificationManager.notify(System.currentTimeMillis().toInt(), notificationBuilder.build())
+      // Stable id per reminder: currentTimeMillis().toInt() collided for reminders
+      // firing in the same millisecond (one silently replaced the other) and made
+      // re-posting the same reminder stack duplicates.
+      val notificationId = if (id.isNotEmpty()) id.hashCode() else System.currentTimeMillis().toInt()
+      notificationManager.notify(notificationId, notificationBuilder.build())
       // If the notification is not repeating, remove it from the schedule after it is sent.
       if (
         !intent.getBooleanExtra(NotificationPendingIntentHelper.EXTRA_REPEAT_DAILY, false) &&

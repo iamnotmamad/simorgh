@@ -190,7 +190,11 @@ class ChatMessageAudioClip(
     val header = ByteArray(44)
 
     val pcmDataSize = audioData.size
-    val wavFileSize = pcmDataSize + 44 // 44 bytes for the header
+    // RIFF chunk size is the file size minus the 8-byte RIFF header itself:
+    // 36 (rest of the 44-byte header) + PCM data. Writing pcmDataSize + 44
+    // overstated it by 8 and strict parsers/players rejected or truncated
+    // the clip (this byte array is what gets sent to the model as audio).
+    val wavFileSize = pcmDataSize + 36
     val channels = 1 // Mono
     val bitsPerSample: Short = 16
     val byteRate = sampleRate * channels * bitsPerSample / 8

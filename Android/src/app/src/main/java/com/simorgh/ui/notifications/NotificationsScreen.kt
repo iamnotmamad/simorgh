@@ -252,11 +252,14 @@ fun NotificationItem(notification: ScheduledNotification, onDeleteClick: () -> U
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          // A daily repeat can be anchored to a future start date
+          // (schedule_notification accepts repeat_daily with a date, and
+          // triggerTimeMillis fires first on that date). Hiding the date
+          // for repeats made it look like it starts today/tomorrow.
           if (
-            !notification.repeatDaily &&
-              notification.hasYear() &&
-              notification.hasMonth() &&
-              notification.hasDay()
+            notification.hasYear() &&
+            notification.hasMonth() &&
+            notification.hasDay()
           ) {
             Spacer(modifier = Modifier.height(4.dp))
             val dateStr = "${notification.year}/${notification.month}/${notification.day}"

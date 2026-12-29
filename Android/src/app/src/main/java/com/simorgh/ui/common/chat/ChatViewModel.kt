@@ -18,6 +18,7 @@ import com.simorgh.proto.UserData
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -54,6 +55,39 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
   var currentSessionId: String = UUID.randomUUID().toString()
 
   private val _uiState = MutableStateFlow(createUiState())
+
+  // Streaming callbacks arrive on inference threads while the UI mutates the
+  // same state on the main thread. Every mutator below reads _uiState.value,
+  // edits a copy and writes it back, so without this lock two concurrent
+  // updates start from the same snapshot and the later one silently drops
+  // the earlier one's message or token chunk.
+  private val stateLock = Any()
+
+  // Session save/delete/rename/clear must run in submission order. Each used
+  // to launch on the shared IO pool, so a slow older save (image compression)
+  // could finish after a newer one and silently roll the stored session back
+  // to the older snapshot; a pending save could likewise resurrect a session
+  // the user had just deleted. limitedParallelism(1) is a FIFO queue.
+  private val sessionIoDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+  // Session persistence does real file/DataStore IO (PNG compression of chat
+  // images, audio writes, proto updates). None of it was guarded: a full disk
+  // or an unreadable media file threw inside viewModelScope.launch and
+  // crashed the app just for sending a message, instead of merely losing that
+  // save. Run every session operation through here so IO failures are logged
+  // and dropped; cancellation still propagates.
+  private fun launchSessionIo(operation: String, block: suspend () -> Unit) {
+    viewModelScope.launch(sessionIoDispatcher) {
+      try {
+        block()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to $operation chat session", e)
+      }
+    }
+  }
+
   val uiState = _uiState.asStateFlow()
 
   val historySessions: StateFlow<List<ChatSessionProto>> =
@@ -66,7 +100,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
         initialValue = emptyList(),
       ) ?: MutableStateFlow(emptyList())
 
-  fun addMessage(model: Model, message: ChatMessage) {
+  fun addMessage(model: Model, message: ChatMessage) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
     newMessagesByModel[model.name] = newMessages
@@ -78,7 +112,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
   }
 
-  fun insertMessageAfter(model: Model, anchorMessage: ChatMessage, messageToAdd: ChatMessage) {
+  fun insertMessageAfter(model: Model, anchorMessage: ChatMessage, messageToAdd: ChatMessage) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
     newMessagesByModel[model.name] = newMessages
@@ -91,7 +125,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
   }
 
-  fun removeMessageAt(model: Model, index: Int) {
+  fun removeMessageAt(model: Model, index: Int) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList()
     if (newMessages != null) {
@@ -103,7 +137,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
   }
 
-  fun removeLastMessage(model: Model) {
+  fun removeLastMessage(model: Model) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
     if (newMessages.size > 0) {
@@ -113,7 +147,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
   }
 
-  fun clearAllMessages(model: Model) {
+  fun clearAllMessages(model: Model) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     newMessagesByModel[model.name] = mutableListOf()
     _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
@@ -137,7 +171,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     }
   }
 
-  fun updateLastThinkingMessageContentIncrementally(model: Model, partialContent: String) {
+  fun updateLastThinkingMessageContentIncrementally(model: Model, partialContent: String) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
     if (newMessages.isNotEmpty()) {
@@ -164,7 +198,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     model: Model,
     partialContent: String,
     latencyMs: Float,
-  ) {
+  ) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
     if (newMessages.isNotEmpty()) {
@@ -190,7 +224,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
   fun updateLastTextMessageLlmBenchmarkResult(
     model: Model,
     llmBenchmarkResult: ChatMessageBenchmarkLlmResult,
-  ) {
+  ) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
     if (newMessages.size > 0) {
@@ -205,7 +239,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
   }
 
-  fun replaceLastMessage(model: Model, message: ChatMessage, type: ChatMessageType) {
+  fun replaceLastMessage(model: Model, message: ChatMessage, type: ChatMessageType) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
     if (newMessages.size > 0) {
@@ -218,7 +252,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
   }
 
-  fun replaceMessage(model: Model, index: Int, message: ChatMessage) {
+  fun replaceMessage(model: Model, index: Int, message: ChatMessage) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
     if (index >= 0 && index < newMessages.size) {
@@ -228,7 +262,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
   }
 
-  fun updateStreamingMessage(model: Model, message: ChatMessage) {
+  fun updateStreamingMessage(model: Model, message: ChatMessage) = synchronized(stateLock) {
     val newStreamingMessagesByModel = _uiState.value.streamingMessagesByModel.toMutableMap()
     newStreamingMessagesByModel[model.name] = message
     _uiState.update { it.copy(streamingMessagesByModel = newStreamingMessagesByModel) }
@@ -242,7 +276,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     addItemTitle: String,
     addItemDescription: String,
     customData: Any? = null,
-  ) {
+  ) = synchronized(stateLock) {
     val accelerator = model.getStringConfigValue(key = ConfigKeys.ACCELERATOR, defaultValue = "")
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
@@ -320,7 +354,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     _uiState.update { it.copy(messagesByModel = newMessagesByModel) }
   }
 
-  fun addLogMessageToLastCollapsableProgressPanel(model: Model, logMessage: LogMessage) {
+  fun addLogMessageToLastCollapsableProgressPanel(model: Model, logMessage: LogMessage) = synchronized(stateLock) {
     val newMessagesByModel = _uiState.value.messagesByModel.toMutableMap()
     val newMessages = newMessagesByModel[model.name]?.toMutableList() ?: mutableListOf()
     if (newMessages.isNotEmpty()) {
@@ -382,6 +416,13 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     return ChatUiState()
   }
 
+  // Chat media referenced from saved sessions must live in filesDir, not
+  // cacheDir: the system may purge the cache (or the user clears it) while
+  // the session proto still points at those paths, silently losing the
+  // images/audio of restored chats.
+  private fun chatMediaDir(context: Context): File =
+    File(context.filesDir, "chat_media").apply { mkdirs() }
+
   /**
    * Saves the current chat session to the data store.
    *
@@ -401,7 +442,7 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     context: Context? = null,
   ) {
     val messagesSnapshot = messages.toList()
-    viewModelScope.launch(Dispatchers.IO) {
+    launchSessionIo("save") {
       val firstTextMessage =
         messagesSnapshot.filterIsInstance<ChatMessageText>().firstOrNull()?.content
       val baseTitle = firstTextMessage?.take(30)?.let { if (it.length == 30) "$it..." else it } ?: "New Chat Session"
@@ -453,16 +494,42 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
               if (cachedPaths != null) {
                 builder.addAllImageFilePaths(cachedPaths)
               } else if (context != null) {
-                msg.persistedPaths = buildList {
+                val writtenPaths = buildList {
                   msg.bitmaps.forEachIndexed { index, bitmap ->
-                    val fileName = "img_${sessionId}_${System.currentTimeMillis()}_$index.png"
-                    val file = File(context.cacheDir, fileName)
-                    FileOutputStream(file).use { fos ->
-                      bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                    // Unique suffix: two image messages saved in the same
+                    // millisecond used to share img_<session>_<ms>_<index>.png
+                    // and overwrite each other.
+                    val fileName =
+                      "img_${sessionId}_${System.currentTimeMillis()}_${index}_${UUID.randomUUID()}.png"
+                    val file = File(chatMediaDir(context), fileName)
+                    val written =
+                      try {
+                        FileOutputStream(file).use { fos ->
+                          bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                        }
+                      } catch (e: Exception) {
+                        Log.e(TAG, "Failed to persist chat image $fileName", e)
+                        false
+                      }
+                    if (written) {
+                      add(file.absolutePath)
+                      builder.addImageFilePaths(file.absolutePath)
+                    } else {
+                      // Do not register a missing/truncated image in the
+                      // session, and do not leave the partial file behind.
+                      file.delete()
                     }
-                    add(file.absolutePath)
-                    builder.addImageFilePaths(file.absolutePath)
                   }
+                }
+                // Only cache the paths when every bitmap was written. Caching
+                // a partial (or empty) list after a failed write -- e.g. the
+                // disk filled mid-save -- made every later save reuse it, so
+                // the missing image was lost from the restored session for
+                // good even after space freed up. Leaving persistedPaths null
+                // retries the whole message on the next save; this save still
+                // registers the paths that did get written.
+                if (writtenPaths.size == msg.bitmaps.size) {
+                  msg.persistedPaths = writtenPaths
                 }
               }
             }
@@ -482,16 +549,31 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
                     .build()
                 builder.addAudioClips(audioProto)
               } else if (context != null) {
-                val fileName = "audio_${sessionId}_${System.currentTimeMillis()}.pcm"
-                val file = File(context.cacheDir, fileName)
-                FileOutputStream(file).use { fos -> fos.write(msg.audioData) }
-                msg.persistedPath = file.absolutePath
-                val audioProto =
-                  AudioMessageProto.newBuilder()
-                    .setFilePath(file.absolutePath)
-                    .setSampleRate(msg.sampleRate)
-                    .build()
-                builder.addAudioClips(audioProto)
+                // Unique suffix: several audio clips saved in one pass land
+                // in the same millisecond and used to overwrite one shared
+                // audio_<session>_<ms>.pcm, so every clip restored as the last.
+                val fileName =
+                  "audio_${sessionId}_${System.currentTimeMillis()}_${UUID.randomUUID()}.pcm"
+                val file = File(chatMediaDir(context), fileName)
+                val written =
+                  try {
+                    FileOutputStream(file).use { fos -> fos.write(msg.audioData) }
+                    true
+                  } catch (e: Exception) {
+                    Log.e(TAG, "Failed to persist chat audio $fileName", e)
+                    false
+                  }
+                if (written) {
+                  msg.persistedPath = file.absolutePath
+                  val audioProto =
+                    AudioMessageProto.newBuilder()
+                      .setFilePath(file.absolutePath)
+                      .setSampleRate(msg.sampleRate)
+                      .build()
+                  builder.addAudioClips(audioProto)
+                } else {
+                  file.delete()
+                }
               }
             }
           }
@@ -512,8 +594,21 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
 
       userDataDataStore?.updateData { userData ->
         val currentSessions = userData.chatSessionsList.toMutableList()
+        // Keep the existing title: regenerating it from the first message on
+        // every save silently undid the user's manual rename as soon as the
+        // next message was saved.
+        val existingTitle =
+          currentSessions.firstOrNull { it.sessionId == sessionId }?.title?.takeIf {
+            it.isNotBlank()
+          }
+        val sessionToSave =
+          if (existingTitle != null && existingTitle != title) {
+            sessionProto.toBuilder().setTitle(existingTitle).build()
+          } else {
+            sessionProto
+          }
         currentSessions.removeAll { it.sessionId == sessionId }
-        currentSessions.add(sessionProto)
+        currentSessions.add(sessionToSave)
         userData.toBuilder().clearChatSessions().addAllChatSessions(currentSessions).build()
       }
     }
@@ -525,14 +620,18 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
    * @param sessionId The ID of the session to delete.
    */
   fun deleteSession(sessionId: String, context: Context? = null) {
-    viewModelScope.launch(Dispatchers.IO) {
+    launchSessionIo("delete") {
       if (context != null) {
-        val files = context.cacheDir.listFiles()
-        files?.forEach { file ->
-          if (
-            file.name.startsWith("img_${sessionId}_") || file.name.startsWith("audio_${sessionId}_")
-          ) {
-            file.delete()
+        // New media lives in filesDir/chat_media; older sessions may still
+        // reference files directly in cacheDir.
+        for (dir in listOf(chatMediaDir(context), context.cacheDir)) {
+          dir.listFiles()?.forEach { file ->
+            if (
+              file.name.startsWith("img_${sessionId}_") ||
+                file.name.startsWith("audio_${sessionId}_")
+            ) {
+              file.delete()
+            }
           }
         }
       }
@@ -545,12 +644,14 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
 
   /** Renames a chat session. */
   fun renameSession(sessionId: String, newTitle: String) {
-    viewModelScope.launch(Dispatchers.IO) {
+    val trimmedTitle = newTitle.trim()
+    if (trimmedTitle.isEmpty()) return
+    launchSessionIo("rename") {
       userDataDataStore?.updateData { userData ->
         val currentSessions = userData.chatSessionsList.toMutableList()
         val index = currentSessions.indexOfFirst { it.sessionId == sessionId }
         if (index != -1) {
-          val updated = currentSessions[index].toBuilder().setTitle(newTitle).build()
+          val updated = currentSessions[index].toBuilder().setTitle(trimmedTitle).build()
           currentSessions[index] = updated
         }
         userData.toBuilder().clearChatSessions().addAllChatSessions(currentSessions).build()
@@ -560,12 +661,13 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
 
   /** Clears all saved chat sessions from persistent storage. */
   fun clearAllSessions(context: Context? = null) {
-    viewModelScope.launch(Dispatchers.IO) {
+    launchSessionIo("clear") {
       if (context != null) {
-        val files = context.cacheDir.listFiles()
-        files?.forEach { file ->
-          if (file.name.startsWith("img_") || file.name.startsWith("audio_")) {
-            file.delete()
+        for (dir in listOf(chatMediaDir(context), context.cacheDir)) {
+          dir.listFiles()?.forEach { file ->
+            if (file.name.startsWith("img_") || file.name.startsWith("audio_")) {
+              file.delete()
+            }
           }
         }
       }
@@ -573,13 +675,13 @@ abstract class ChatViewModel(val userDataDataStore: DataStore<UserData>? = null)
     }
   }
 
-  /** Maps the domain [ChatSide] enum to its corresponding proto representation. */
-  private fun mapChatSide(side: ChatSide): ChatSideProto {
-    return when (side) {
-      ChatSide.USER -> ChatSideProto.CHAT_SIDE_USER
-      ChatSide.AGENT -> ChatSideProto.CHAT_SIDE_MODEL
-      ChatSide.SYSTEM -> ChatSideProto.CHAT_SIDE_SYSTEM
-    }
-  }
 }
 
+/** Maps the domain [ChatSide] enum to its corresponding proto representation. */
+internal fun mapChatSide(side: ChatSide): ChatSideProto {
+  return when (side) {
+    ChatSide.USER -> ChatSideProto.CHAT_SIDE_USER
+    ChatSide.AGENT -> ChatSideProto.CHAT_SIDE_MODEL
+    ChatSide.SYSTEM -> ChatSideProto.CHAT_SIDE_SYSTEM
+  }
+}

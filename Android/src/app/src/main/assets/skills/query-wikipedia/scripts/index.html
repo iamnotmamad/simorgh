@@ -129,9 +129,22 @@ limitations under the License.
       window["simorgh_get_result"] = async (data) => {
         try {
           const jsonData = JSON.parse(data);
-          if (!jsonData.topic) return JSON.stringify({ error: "No topic provided to search." });
+          // URLSearchParams coerces non-strings instead of failing: a numeric
+          // topic searched "123", an object "[object Object]" and a blank
+          // string searched spaces, all returning an article nobody asked
+          // for as a successful result. Reject anything that is not a
+          // non-empty string so the model can retry with the real topic.
+          if (typeof jsonData.topic !== "string" || jsonData.topic.trim() === "") {
+            return JSON.stringify({ error: "Parameter 'topic' is required and must be a non-empty string." });
+          }
           if (!jsonData.lang) return JSON.stringify({ error: "No language code (lang) provided." });
-          const wikiResponse = await fetchWikiFuzzyAndInfobox(jsonData.topic, jsonData.lang);
+          // lang is model-generated and interpolated into the request host;
+          // without this check a value like "x@evil.example/" redirects the
+          // fetch (and the content fed back to the model) to an arbitrary host.
+          if (typeof jsonData.lang !== "string" || !/^[a-z]{2,12}(-[a-z]{2,12})*$/i.test(jsonData.lang)) {
+            return JSON.stringify({ error: "Invalid language code (lang)." });
+          }
+          const wikiResponse = await fetchWikiFuzzyAndInfobox(jsonData.topic.trim(), jsonData.lang);
           return JSON.stringify(wikiResponse);
         } catch (e) {
           console.error(e);

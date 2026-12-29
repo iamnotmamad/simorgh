@@ -62,7 +62,13 @@ fun AddSkillFromLocalImportDialog(
       skillManagerViewModel.setValidationError(null)
     }
 
-  Dialog(onDismissRequest = onDismissRequest) {
+  // While validating, the buttons are hidden but back/outside-tap used
+  // to still dismiss this dialog (the URL and MCP dialogs already guard
+  // this). The import kept running in the ViewModel: reopening the
+  // dialog and picking a new directory, the stale import's onSuccess
+  // then closed the reopened dialog and its finally cleared the newly
+  // picked directory URI, silently discarding the user's selection.
+  Dialog(onDismissRequest = { if (!validating) onDismissRequest() }) {
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
       Column(
         modifier = Modifier.padding(20.dp),
@@ -117,7 +123,13 @@ fun AddSkillFromLocalImportDialog(
                 overflow = TextOverflow.Ellipsis,
               )
             }
-            IconButton(onClick = { directoryPickerLauncher.launch(null) }) {
+            IconButton(
+              // Picking a different directory mid-import only loses the
+              // selection: the running import captured its URI already
+              // and clears importDirectoryUri when it finishes.
+              enabled = !validating,
+              onClick = { directoryPickerLauncher.launch(null) },
+            ) {
               Icon(
                 Icons.Outlined.FileOpen,
                 contentDescription = stringResource(R.string.cd_pick_file),

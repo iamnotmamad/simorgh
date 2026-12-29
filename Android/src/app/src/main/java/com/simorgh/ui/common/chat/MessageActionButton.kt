@@ -29,7 +29,7 @@ fun MessageActionButton(
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
 ) {
-  val alpha: Float = if (enabled) 1.0f else 0.3f
+  val alpha: Float = messageActionButtonAlpha(enabled)
   Row(
     modifier =
       modifier
@@ -57,6 +57,10 @@ fun MessageActionButton(
       modifier = Modifier.alpha(alpha),
     )
   }
+}
+
+internal fun messageActionButtonAlpha(enabled: Boolean): Float {
+  return if (enabled) 1.0f else 0.3f
 }
 
 // @Preview(showBackground = true)

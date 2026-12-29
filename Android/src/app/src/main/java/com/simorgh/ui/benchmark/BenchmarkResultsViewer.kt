@@ -791,7 +791,12 @@ private fun StatRow(
           contentAlignment = Alignment.CenterStart,
           transitionSpec = { fadeIn() togetherWith fadeOut() },
         ) { curBaselineValue ->
-          if (curBaselineValue != null) {
+          // A zero baseline is common here (first-init time is 0 when the first
+          // run failed or the model was already initialized, and older saved
+          // results carry 0.0 series). Dividing by it rendered "+Infinity%" /
+          // "+NaN%" next to the stat. ValueSeriesRow already guards this; do the
+          // same here.
+          if (curBaselineValue != null && abs(curBaselineValue) > 1e-6) {
             val doubleValue = rawValue ?: value.toDoubleOrNull() ?: 0.0
             val pct = (doubleValue - curBaselineValue) / curBaselineValue * 100
             val strPct = String.format(Locale.US, "%.1f", abs(pct))
@@ -974,7 +979,7 @@ private fun getBenchmarkResultCsv(llmResult: LlmBenchmarkResult, aggregation: Ag
   return "$header\n$data"
 }
 
-private fun getAggregationValue(valueSeries: ValueSeries, aggregation: Aggregation): Double {
+internal fun getAggregationValue(valueSeries: ValueSeries, aggregation: Aggregation): Double {
   return when (aggregation) {
     Aggregation.AVG -> valueSeries.avg
     Aggregation.MEDIAN -> valueSeries.medium

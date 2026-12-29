@@ -278,7 +278,7 @@ fun ModelList(
       }
 
       // List of models within a task.
-      items(items = models, key = { it.name }) { model ->
+      items(items = models, key = { "catalog:${it.name}" }) { model ->
         if (model.parentModelName.isNullOrEmpty()) {
           val expanded = modelItemExpandedStates.getOrDefault(model.name, null)
           ModelItem(
@@ -320,7 +320,7 @@ fun ModelList(
       }
 
       // List of imported models within a task.
-      items(items = importedModels, key = { it.name }) { model ->
+      items(items = importedModels, key = { "imported:${it.name}" }) { model ->
         Box {
           ModelItem(
             model = model,

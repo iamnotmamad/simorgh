@@ -11,12 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,9 +33,11 @@ private const val TAG = "AGHoldToDictate"
 /**
  * A Composable that provides a "Hold to Dictate" functionality.
  *
- * This composable requests RECORD_AUDIO permission and, once granted, displays a button. The user
- * can press and hold the button to start speech recognition. Releasing the button stops the
- * recognition. Moving the finger off the button while holding will cancel the recognition.
+ * The button is always displayed. Pressing it without RECORD_AUDIO permission requests that
+ * permission (it is not requested on entry, and denying it does not hide the button forever:
+ * the next press asks again). With permission, press and hold to start speech recognition.
+ * Releasing the button stops the recognition. Moving the finger off the button while holding
+ * will cancel the recognition.
  */
 @Composable
 fun HoldToDictate(
@@ -51,73 +49,60 @@ fun HoldToDictate(
   modifier: Modifier = Modifier,
 ) {
   val uiState by viewModel.uiState.collectAsState()
-  var recordAudioPermissionGranted by remember { mutableStateOf(false) }
   val context = LocalContext.current
 
+  // After the user grants permission they press again to dictate; nothing to do here.
   val recordAudioPermissionLauncher =
-    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-      permissionGranted ->
-      if (permissionGranted) {
-        recordAudioPermissionGranted = true
-      }
-    }
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
-  LaunchedEffect(Unit) {
-    // Check permission
-    when (PackageManager.PERMISSION_GRANTED) {
-      // Already got permission.
-      ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) -> {
-        recordAudioPermissionGranted = true
-      }
-
-      // Otherwise, ask for permission
-      else -> {
-        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-      }
-    }
-  }
-
-  if (recordAudioPermissionGranted) {
-    Box(
-      modifier =
-        modifier
-          .then(
-            if (enabled) {
-              Modifier.pointerInput(Unit) {
-                detectTapGestures(
-                  onPress = {
-                    viewModel.startSpeechRecognition(
-                      onDone = onDone,
-                      onAmplitudeChanged = onAmplitudeChanged,
-                    )
-                    try {
-                      awaitRelease()
-                    } catch (e: CancellationException) {
-                      // Move out of the button to cancel it.
-                      viewModel.cancelSpeechRecognition()
-                      return@detectTapGestures
-                    }
-
-                    // Release to stop recognition.
-                    viewModel.stopSpeechRecognition()
+  Box(
+    modifier =
+      modifier
+        .then(
+          if (enabled) {
+            Modifier.pointerInput(Unit) {
+              detectTapGestures(
+                onPress = {
+                  if (
+                    ContextCompat.checkSelfPermission(
+                      context,
+                      Manifest.permission.RECORD_AUDIO,
+                    ) != PackageManager.PERMISSION_GRANTED
+                  ) {
+                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    return@detectTapGestures
                   }
-                )
-              }
-            } else {
-              Modifier
+                  viewModel.startSpeechRecognition(
+                    onDone = onDone,
+                    onAmplitudeChanged = onAmplitudeChanged,
+                  )
+                  try {
+                    awaitRelease()
+                  } catch (e: CancellationException) {
+                    // Move out of the button to cancel it.
+                    viewModel.cancelSpeechRecognition()
+                    return@detectTapGestures
+                  }
+
+                  // Release to stop recognition.
+                  viewModel.stopSpeechRecognition()
+                }
+              )
             }
-          )
-          .clip(CircleShape)
-          .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
-          .background(getTaskBgGradientColors(task = task)[1])
-          .height(48.dp),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        stringResource(if (uiState.recognizing) R.string.listening else R.string.hold_down_to_talk),
-        color = Color.White,
-      )
-    }
+          } else {
+            Modifier
+          }
+        )
+        .clip(CircleShape)
+        .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
+        .background(getTaskBgGradientColors(task = task)[1])
+        .height(48.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      stringResource(if (uiState.recognizing) R.string.listening else R.string.hold_down_to_talk),
+      color = Color.White,
+    )
   }
 }
 

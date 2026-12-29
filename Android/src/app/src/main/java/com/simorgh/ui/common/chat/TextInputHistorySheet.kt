@@ -103,7 +103,6 @@ private fun SheetContent(
   onHistoryItemsDeleteAll: () -> Unit,
   onDismissed: () -> Unit,
 ) {
-  val scope = rememberCoroutineScope()
   var showConfirmDeleteDialog by remember { mutableStateOf(false) }
 
   Column {
@@ -146,12 +145,10 @@ private fun SheetContent(
           )
           IconButton(
             modifier = Modifier.padding(end = 8.dp),
-            onClick = {
-              scope.launch {
-                delay(400)
-                onHistoryItemDeleted(item)
-              }
-            },
+            // Delete immediately: deferring inside this composition's scope
+            // meant dismissing the sheet within the delay cancelled the
+            // scope and the entry silently survived.
+            onClick = { onHistoryItemDeleted(item) },
           ) {
             Icon(
               Icons.Rounded.Delete,

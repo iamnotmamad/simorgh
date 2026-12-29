@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -138,7 +138,10 @@ fun McpToolManagerBottomSheet(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        items(server.toolsList, key = { it.name }) { tool ->
+        // Index in the key: a server saved before duplicate tool names were
+        // deduped on load can still hold two tools with one name, and a
+        // name-only key crashes LazyColumn on open.
+        itemsIndexed(server.toolsList, key = { index, tool -> "$index:${tool.name}" }) { _, tool ->
           Row(
             modifier =
               Modifier.fillMaxWidth()

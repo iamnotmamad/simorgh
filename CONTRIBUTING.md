@@ -12,7 +12,11 @@ cd Android/src
 ```
 
 See [README.md](README.md) for flavors, release signing, and project layout.
-There are no unit-test sources — a successful build is the verification step.
+JVM unit tests live under `Android/src/app/src/test/java/com/simorgh/`. Before submitting a change, run the unit tests and a debug build from `Android/src`:
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
 
 ## Guidelines
 

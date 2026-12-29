@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -128,42 +129,88 @@ fun DownloadAndTryButton(
 ) {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
-  var checkingToken by remember { mutableStateOf(false) }
-  var showAgreementAckSheet by remember { mutableStateOf(false) }
-  var showErrorDialog by remember { mutableStateOf(false) }
-  var showMemoryWarning by remember { mutableStateOf(false) }
-  var downloadStarted by remember { mutableStateOf(false) }
+  // Keyed by model name: in the chat panel the same composable slot is reused
+  // when switching models, and unkeyed state leaked the previous model's
+  // progress row (and its cancel action) onto the next model.
+  var checkingToken by remember(model.name) { mutableStateOf(false) }
+  var showAgreementAckSheet by remember(model.name) { mutableStateOf(false) }
+  var showErrorDialog by remember(model.name) { mutableStateOf(false) }
+  var showMemoryWarning by remember(model.name) { mutableStateOf(false) }
+  var showGemmaTos by remember(model.name) { mutableStateOf(false) }
+  var downloadStarted by remember(model.name) { mutableStateOf(false) }
+  // The chat panel reuses this slot when the user switches models, and the
+  // download flow is async (URL probes, OAuth, agreement tab, permission
+  // dialog). rememberLauncherForActivityResult callbacks always see the
+  // latest composition, so a flow started for model A could finish after a
+  // switch to B and download B -- a model the user never asked for, without
+  // the access token that was set on A. Track which model is current now,
+  // and remember the exact target each external flow was launched for.
+  val currentModelName by rememberUpdatedState(model.name)
+  var pendingPermissionDownload by remember { mutableStateOf<Pair<Task?, Model>?>(null) }
+  var pendingExternalFlowTarget by remember { mutableStateOf<Pair<Task?, Model>?>(null) }
   val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
   val sheetState = rememberModalBottomSheetState()
 
+  // PARTIALLY_DOWNLOADED also needs the download (resume) action; without it
+  // the row showed a progress bar with only a stop button and no way to
+  // resume after a failed auto-resume.
   val needToDownloadFirst =
     (downloadStatus == ModelDownloadStatusType.NOT_DOWNLOADED ||
-      downloadStatus == ModelDownloadStatusType.FAILED) &&
+      downloadStatus == ModelDownloadStatusType.FAILED ||
+      downloadStatus == ModelDownloadStatusType.PARTIALLY_DOWNLOADED) &&
       model.localFileRelativeDirPathOverride.isEmpty() &&
       model.runtimeType != RuntimeType.AICORE
+  // A failed/cancelled download must bring the download button back; without
+  // this the row stayed on the progress bar forever and the only action was
+  // the X button, which deletes the model and hides the error.
+  LaunchedEffect(downloadStatus) {
+    if (
+      downloadStatus == ModelDownloadStatusType.FAILED ||
+        downloadStatus == ModelDownloadStatusType.NOT_DOWNLOADED ||
+        downloadStatus == ModelDownloadStatusType.SUCCEEDED
+    ) {
+      downloadStarted = false
+      checkingToken = false
+    }
+  }
   val inProgress = downloadStatus == ModelDownloadStatusType.IN_PROGRESS
   val downloadSucceeded = downloadStatus == ModelDownloadStatusType.SUCCEEDED
   val isPartiallyDownloaded = downloadStatus == ModelDownloadStatusType.PARTIALLY_DOWNLOADED
   val showDownloadProgress =
-    !downloadSucceeded && (downloadStarted || checkingToken || inProgress || isPartiallyDownloaded)
+    !downloadSucceeded && (downloadStarted || checkingToken || inProgress)
 
   // A launcher for requesting notification permission.
   val permissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-      modelManagerViewModel.downloadModel(task = task, model = model)
+      // Download the model the permission was requested for, not whatever
+      // model this slot shows by the time the result arrives.
+      val pending = pendingPermissionDownload
+      pendingPermissionDownload = null
+      if (pending != null) {
+        modelManagerViewModel.downloadModel(task = pending.first, model = pending.second)
+      }
     }
 
   // Function to kick off download.
-  val startDownload: (accessToken: String?) -> Unit = { accessToken ->
-    model.accessToken = accessToken
-    checkNotificationPermissionAndStartDownload(
-      context = context,
-      launcher = permissionLauncher,
-      modelManagerViewModel = modelManagerViewModel,
-      task = task,
-      model = model,
-    )
-    checkingToken = false
+  val startDownload: (String?, Task?, Model) -> Unit = { accessToken, targetTask, targetModel ->
+    if (targetModel.name != currentModelName) {
+      // The user switched models while this flow was probing/authenticating;
+      // starting the download now would act on a model they moved away from
+      // (and, via the permission launcher, could download the new model).
+      checkingToken = false
+      downloadStarted = false
+    } else {
+      targetModel.accessToken = accessToken
+      pendingPermissionDownload = targetTask to targetModel
+      checkNotificationPermissionAndStartDownload(
+        context = context,
+        launcher = permissionLauncher,
+        modelManagerViewModel = modelManagerViewModel,
+        task = targetTask,
+        model = targetModel,
+      )
+      checkingToken = false
+    }
   }
 
   // A launcher for opening the custom tabs intent for requesting user agreement ack.
@@ -172,8 +219,35 @@ fun DownloadAndTryButton(
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-      Log.d(TAG, "User closes the browser tab. Try to start downloading.")
-      startDownload(modelManagerViewModel.curAccessToken)
+      Log.d(TAG, "User closes the browser tab. Re-check access before downloading.")
+      val target = pendingExternalFlowTarget
+      pendingExternalFlowTarget = null
+      if (target == null) return@rememberLauncherForActivityResult
+      // Closing the tab does not prove the terms were accepted; probe again
+      // instead of starting a download that dies with 403 in the worker.
+      scope.launch(Dispatchers.IO) {
+        val probeCode =
+          modelManagerViewModel.getModelUrlResponse(
+            model = target.second,
+            accessToken = modelManagerViewModel.curAccessToken,
+          )
+        withContext(Dispatchers.Main) {
+          if (probeCode == HttpURLConnection.HTTP_OK) {
+            startDownload(modelManagerViewModel.curAccessToken, target.first, target.second)
+          } else if (target.second.name != currentModelName) {
+            checkingToken = false
+            downloadStarted = false
+          } else {
+            checkingToken = false
+            downloadStarted = false
+            if (probeCode == HttpURLConnection.HTTP_FORBIDDEN) {
+              showAgreementAckSheet = true
+            } else {
+              showErrorDialog = true
+            }
+          }
+        }
+      }
     }
 
   // A launcher for handling the authentication flow.
@@ -183,6 +257,9 @@ fun DownloadAndTryButton(
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
+      val target = pendingExternalFlowTarget
+      pendingExternalFlowTarget = null
+      if (target == null) return@rememberLauncherForActivityResult
       modelManagerViewModel.handleAuthResult(
         result,
         onTokenRequested = { tokenRequestResult ->
@@ -192,21 +269,34 @@ fun DownloadAndTryButton(
               scope.launch(Dispatchers.IO) {
                 // Check if we can use the current token to access model. If not, we might need to
                 // acknowledge the user agreement.
-                if (
+                val probeCode =
                   modelManagerViewModel.getModelUrlResponse(
-                    model = model,
+                    model = target.second,
                     accessToken = modelManagerViewModel.curAccessToken,
-                  ) == HttpURLConnection.HTTP_FORBIDDEN
-                ) {
-                  Log.d(TAG, "Model '${model.name}' needs user agreement ack.")
-                  showAgreementAckSheet = true
-                } else {
+                  )
+                if (probeCode == HttpURLConnection.HTTP_FORBIDDEN) {
+                  Log.d(TAG, "Model '${target.second.name}' needs user agreement ack.")
+                  if (target.second.name == currentModelName) {
+                    showAgreementAckSheet = true
+                  } else {
+                    checkingToken = false
+                    downloadStarted = false
+                  }
+                } else if (probeCode == HttpURLConnection.HTTP_OK) {
                   Log.d(
                     TAG,
-                    "Model '${model.name}' does NOT need user agreement ack. Start downloading...",
+                    "Model '${target.second.name}' does NOT need user agreement ack. Start downloading...",
                   )
                   withContext(Dispatchers.Main) {
-                    startDownload(modelManagerViewModel.curAccessToken)
+                    startDownload(modelManagerViewModel.curAccessToken, target.first, target.second)
+                  }
+                } else {
+                  // 404/429/5xx/network: starting the worker would only fail.
+                  checkingToken = false
+                  downloadStarted = false
+                  Log.e(TAG, "Model url probe after auth failed with code $probeCode")
+                  if (target.second.name == currentModelName) {
+                    showErrorDialog = true
                   }
                 }
               }
@@ -233,9 +323,17 @@ fun DownloadAndTryButton(
 
   // Function to kick off the authentication and token exchange flow.
   val startTokenExchange = {
-    val authRequest = modelManagerViewModel.getAuthorizationRequest()
-    val authIntent = modelManagerViewModel.authService.getAuthorizationRequestIntent(authRequest)
-    authResultLauncher.launch(authIntent)
+    if (model.name != currentModelName) {
+      // Switched models while probing; do not pop an OAuth flow for the
+      // model the user already moved away from.
+      checkingToken = false
+      downloadStarted = false
+    } else {
+      pendingExternalFlowTarget = task to model
+      val authRequest = modelManagerViewModel.getAuthorizationRequest()
+      val authIntent = modelManagerViewModel.authService.getAuthorizationRequestIntent(authRequest)
+      authResultLauncher.launch(authIntent)
+    }
   }
 
   // Launches a coroutine to handle the initial check and potential authentication flow
@@ -248,7 +346,7 @@ fun DownloadAndTryButton(
       if (needToDownloadFirst) {
         downloadStarted = true
         // For HuggingFace urls
-        if (model.url.startsWith("https://huggingface.co")) {
+        if (com.simorgh.data.isHuggingFaceUrl(model.url)) {
           checkingToken = true
 
           // Check if the url needs auth.
@@ -259,13 +357,21 @@ fun DownloadAndTryButton(
           val firstResponseCode = modelManagerViewModel.getModelUrlResponse(model = model)
           if (firstResponseCode == HttpURLConnection.HTTP_OK) {
             Log.d(TAG, "Model '${model.name}' doesn't need auth. Start downloading the model...")
-            withContext(Dispatchers.Main) { startDownload(null) }
+            withContext(Dispatchers.Main) { startDownload(null, task, model) }
             return@launch
-          } else if (firstResponseCode < 0) {
+          } else if (
+            firstResponseCode != HttpURLConnection.HTTP_UNAUTHORIZED &&
+              firstResponseCode != HttpURLConnection.HTTP_FORBIDDEN
+          ) {
+            // 404 (model removed/renamed), 429, 5xx and network errors are
+            // not an auth problem; sending the user through OAuth for them
+            // only loops back to the same failure.
             checkingToken = false
             downloadStarted = false
-            Log.e(TAG, "Unknown network error")
-            showErrorDialog = true
+            Log.e(TAG, "Model url probe failed with code $firstResponseCode")
+            if (model.name == currentModelName) {
+              showErrorDialog = true
+            }
             return@launch
           }
           Log.d(TAG, "Model '${model.name}' needs auth. Start token exchange process...")
@@ -294,17 +400,27 @@ fun DownloadAndTryButton(
                 Log.d(TAG, "Download url is accessible with the current token.")
 
                 withContext(Dispatchers.Main) {
-                  startDownload(tokenStatusAndData.data!!.accessToken)
+                  startDownload(tokenStatusAndData.data!!.accessToken, task, model)
                 }
               }
-              // Download url is NOT accessible. Request a new token.
-              else {
-                Log.d(
-                  TAG,
-                  "Download url is NOT accessible. Response code: ${responseCode}. Trying to request a new token.",
-                )
-
-                withContext(Dispatchers.Main) { startTokenExchange() }
+              // Valid token but forbidden: the gated model's terms have not
+              // been accepted yet. Re-running OAuth cannot fix that.
+              else if (responseCode == HttpURLConnection.HTTP_FORBIDDEN) {
+                Log.d(TAG, "Model '${model.name}' needs user agreement ack.")
+                modelManagerViewModel.curAccessToken = tokenStatusAndData.data!!.accessToken
+                if (model.name == currentModelName) {
+                  showAgreementAckSheet = true
+                } else {
+                  checkingToken = false
+                  downloadStarted = false
+                }
+              } else {
+                checkingToken = false
+                downloadStarted = false
+                Log.e(TAG, "Model url probe with token failed with code $responseCode")
+                if (model.name == currentModelName) {
+                  showErrorDialog = true
+                }
               }
             }
           }
@@ -315,18 +431,33 @@ fun DownloadAndTryButton(
             TAG,
             "Model '${model.name}' is not from huggingface. Start downloading the model...",
           )
-          withContext(Dispatchers.Main) { startDownload(null) }
+          withContext(Dispatchers.Main) { startDownload(null, task, model) }
         }
       }
       // No need to download. Directly open the model.
       else {
-        withContext(Dispatchers.Main) { onClicked() }
+        withContext(Dispatchers.Main) {
+          // A model switch between the tap and this IO hop must not open
+          // the previous model.
+          if (model.name == currentModelName) {
+            onClicked()
+          }
+        }
       }
     }
   }
 
   val checkMemoryAndClickDownloadButton = {
-    if (isMemoryLow(context = context, model = model) && 
+    // Gemma models are governed by the Gemma Terms of Use; the dialog and its
+    // persisted acceptance existed but were never wired into the download
+    // flow, so Gemma models downloaded without any acceptance.
+    if (
+      needToDownloadFirst &&
+        model.name.contains("gemma", ignoreCase = true) &&
+        !tosViewModel.getIsGemmaTermsOfUseAccepted()
+    ) {
+      showGemmaTos = true
+    } else if (isMemoryLow(context = context, model = model) &&
         !modelManagerUiState.acknowledgedRamWarningModels.contains(model.name)) {
       showMemoryWarning = true
     } else {
@@ -436,7 +567,7 @@ fun DownloadAndTryButton(
         )
       } else {
         Text(
-          String.format(Locale.US, "%d%%", (downloadProgress * 100).toInt()),
+          String.format(Locale.US, "%d%%", (downloadProgress.coerceIn(0f, 1f) * 100).toInt()),
           style =
             MaterialTheme.typography.bodyMedium.copy(
               // This stops numbers from "jumping around" when being updated.
@@ -490,6 +621,7 @@ fun DownloadAndTryButton(
       onDismissRequest = {
         showAgreementAckSheet = false
         checkingToken = false
+        downloadStarted = false
       },
       sheetState = sheetState,
       modifier = Modifier.wrapContentHeight(),
@@ -514,7 +646,14 @@ fun DownloadAndTryButton(
 
               val customTabsIntent = CustomTabsIntent.Builder().build()
               customTabsIntent.intent.setData(agreementUrl.toUri())
+              pendingExternalFlowTarget = task to model
               agreementAckLauncher.launch(customTabsIntent.intent)
+            } else {
+              // No agreement page to open; do not leave the row stuck in
+              // "checking access" with no cancel button.
+              checkingToken = false
+              downloadStarted = false
+              showErrorDialog = true
             }
             // Dismiss the sheet.
             showAgreementAckSheet = false
@@ -539,6 +678,17 @@ fun DownloadAndTryButton(
       text = { Text(stringResource(R.string.check_internet_connection)) },
       onDismissRequest = { showErrorDialog = false },
       confirmButton = { TextButton(onClick = { showErrorDialog = false }) { Text(stringResource(R.string.close)) } },
+    )
+  }
+
+  if (showGemmaTos) {
+    GemmaTermsOfUseDialog(
+      onTosAccepted = {
+        tosViewModel.acceptGemmaTermsOfUse()
+        showGemmaTos = false
+        checkMemoryAndClickDownloadButton()
+      },
+      onCancel = { showGemmaTos = false },
     )
   }
 

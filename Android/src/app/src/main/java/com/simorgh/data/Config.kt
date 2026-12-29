@@ -190,44 +190,56 @@ class BottomSheetSelectorConfig(
 data class BottomSheetSelectorItem(val label: String)
 
 fun convertValueToTargetType(value: Any, valueType: ValueType): Any {
+  // The result must always be of the target type: callers cast it (e.g. Model.getIntConfigValue
+  // does `as Int`), so returning "" for an unparseable number crashed instead of falling back.
   return when (valueType) {
     ValueType.INT ->
       when (value) {
         is Int -> value
+        is Long -> value.toInt()
         is Float -> value.toInt()
         is Double -> value.toInt()
-        is String -> value.toIntOrNull() ?: ""
+        is String -> value.trim().toIntOrNull() ?: value.trim().toFloatOrNull()?.toInt() ?: 0
         is Boolean -> if (value) 1 else 0
-        else -> ""
+        else -> 0
       }
 
     ValueType.FLOAT ->
       when (value) {
         is Int -> value.toFloat()
+        is Long -> value.toFloat()
         is Float -> value
         is Double -> value.toFloat()
-        is String -> value.toFloatOrNull() ?: ""
+        is String -> value.trim().toFloatOrNull() ?: 0f
         is Boolean -> if (value) 1f else 0f
-        else -> ""
+        else -> 0f
       }
 
     ValueType.DOUBLE ->
       when (value) {
         is Int -> value.toDouble()
+        is Long -> value.toDouble()
         is Float -> value.toDouble()
         is Double -> value
-        is String -> value.toDoubleOrNull() ?: ""
+        is String -> value.trim().toDoubleOrNull() ?: 0.0
         is Boolean -> if (value) 1.0 else 0.0
-        else -> ""
+        else -> 0.0
       }
 
     ValueType.BOOLEAN ->
       when (value) {
-        is Int -> value == 0
+        // Was `value == 0`, i.e. inverted: a stored 1 (true) read back as false and vice versa.
+        is Int -> value != 0
+        is Long -> value != 0L
         is Boolean -> value
         is Float -> abs(value) > 1e-6
         is Double -> abs(value) > 1e-6
-        is String -> value.isNotEmpty()
+        // "false"/"0" are non-empty strings, so isNotEmpty() turned them into true.
+        is String ->
+          when (value.trim().lowercase()) {
+            "true", "1", "yes", "on" -> true
+            else -> false
+          }
         else -> false
       }
 
@@ -247,16 +259,33 @@ fun createLlmChatConfigs(
 ): List<Config> {
   var maxTokensConfig: Config =
     LabelConfig(key = ConfigKeys.MAX_TOKENS, defaultValue = "$defaultMaxToken")
-  if (defaultMaxContextLength != null) {
+  if (defaultMaxContextLength != null && defaultMaxContextLength > 1) {
+    // The slider must never offer more tokens than the model's context:
+    // with a context at or below the hard-coded 2000 minimum (a small
+    // model in the remote allowlist), NumberSliderRow swapped the inverted
+    // range and let the user save up to 2000 max tokens for e.g. a
+    // 1024-token context, and a default above the context (or below the
+    // minimum) was displayed clamped while the unclamped value was saved.
+    // Keep the range inside the context and the default inside the range.
+    val sliderMax = defaultMaxContextLength.toFloat()
+    val sliderMin =
+      minOf(2000f, sliderMax - 1f, defaultMaxToken.toFloat().coerceAtLeast(1f))
     maxTokensConfig =
       NumberSliderConfig(
         key = ConfigKeys.MAX_TOKENS,
-        sliderMin = 2000f,
-        sliderMax = defaultMaxContextLength.toFloat(),
-        defaultValue = defaultMaxToken.toFloat(),
+        sliderMin = sliderMin,
+        sliderMax = sliderMax,
+        defaultValue = defaultMaxToken.toFloat().coerceIn(sliderMin, sliderMax),
         valueType = ValueType.INT,
       )
   }
+  // The defaults come from the remote allowlist or an imported model's
+  // stored config, so they can sit outside the slider ranges (topK 0/200,
+  // topP 1.5, a negative or NaN temperature). NumberSliderRow only clamps
+  // what it displays: the unclamped default stayed in the config values,
+  // was saved as-is when the dialog was confirmed untouched, and was fed
+  // to the sampler on every run. Clamp the defaults into their ranges,
+  // like the max-tokens default above.
   val configs =
     listOf(
         maxTokensConfig,
@@ -264,26 +293,32 @@ fun createLlmChatConfigs(
           key = ConfigKeys.TOPK,
           sliderMin = 1f,
           sliderMax = 100f,
-          defaultValue = defaultTopK.toFloat(),
+          defaultValue = defaultTopK.toFloat().coerceIn(1f, 100f),
           valueType = ValueType.INT,
         ),
         NumberSliderConfig(
           key = ConfigKeys.TOPP,
           sliderMin = 0.0f,
           sliderMax = 1.0f,
-          defaultValue = defaultTopP,
+          defaultValue =
+            if (defaultTopP.isNaN()) DEFAULT_TOPP else defaultTopP.coerceIn(0.0f, 1.0f),
           valueType = ValueType.FLOAT,
         ),
         NumberSliderConfig(
           key = ConfigKeys.TEMPERATURE,
           sliderMin = 0.0f,
           sliderMax = 2.0f,
-          defaultValue = defaultTemperature,
+          defaultValue =
+            if (defaultTemperature.isNaN()) {
+              DEFAULT_TEMPERATURE
+            } else {
+              defaultTemperature.coerceIn(0.0f, 2.0f)
+            },
           valueType = ValueType.FLOAT,
         ),
         SegmentedButtonConfig(
           key = ConfigKeys.ACCELERATOR,
-          defaultValue = accelerators[0].label,
+          defaultValue = (accelerators.firstOrNull() ?: Accelerator.CPU).label,
           options = accelerators.map { it.label },
         ),
       )
@@ -313,7 +348,7 @@ fun createLlmChatConfigsForNpuModel(
     LabelConfig(key = ConfigKeys.MAX_TOKENS, defaultValue = "$defaultMaxToken"),
     SegmentedButtonConfig(
       key = ConfigKeys.ACCELERATOR,
-      defaultValue = accelerators[0].label,
+      defaultValue = (accelerators.firstOrNull() ?: Accelerator.CPU).label,
       options = accelerators.map { it.label },
     ),
   )
@@ -337,26 +372,34 @@ fun createAICoreConfigs(
       key = ConfigKeys.MAX_OUTPUT_TOKENS,
       sliderMin = 100f,
       sliderMax = 4096f,
-      defaultValue = defaultMaxOutputTokens.toFloat(),
+      defaultValue = defaultMaxOutputTokens.toFloat().coerceIn(100f, 4096f),
       valueType = ValueType.INT,
     ),
     NumberSliderConfig(
       key = ConfigKeys.TOPK,
       sliderMin = 1f,
       sliderMax = 100f,
-      defaultValue = defaultTopK.toFloat(),
+      defaultValue = defaultTopK.toFloat().coerceIn(1f, 100f),
       valueType = ValueType.INT,
     ),
     NumberSliderConfig(
       key = ConfigKeys.TEMPERATURE,
       sliderMin = 0.0f,
       sliderMax = 1.0f,
-      defaultValue = defaultTemperature,
+      // Same out-of-range-default clamp as createLlmChatConfigs; the
+      // allowlist path only capped temperature from above, so a negative
+      // or NaN value still reached the sampler.
+      defaultValue =
+        if (defaultTemperature.isNaN()) {
+          DEFAULT_TEMPERATURE.coerceIn(0.0f, 1.0f)
+        } else {
+          defaultTemperature.coerceIn(0.0f, 1.0f)
+        },
       valueType = ValueType.FLOAT,
     ),
     SegmentedButtonConfig(
       key = ConfigKeys.ACCELERATOR,
-      defaultValue = accelerators[0].label,
+      defaultValue = (accelerators.firstOrNull() ?: Accelerator.CPU).label,
       options = accelerators.map { it.label },
     ),
   )
@@ -365,7 +408,10 @@ fun createAICoreConfigs(
 fun getConfigValueString(value: Any, config: Config): String {
   var strNewValue = "$value"
   if (config.valueType == ValueType.FLOAT) {
-    strNewValue = "%.2f".format(value)
+    // Locale.US: with a fa-IR locale "%.2f" emits Persian digits and a different decimal
+    // separator, which then fails to parse back. Also avoid crashing if value is not a Float.
+    strNewValue =
+      "%.2f".format(java.util.Locale.US, (value as? Number)?.toFloat() ?: 0f)
   }
   return strNewValue
 }

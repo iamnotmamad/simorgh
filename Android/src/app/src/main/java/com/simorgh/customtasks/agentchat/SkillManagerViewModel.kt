@@ -30,7 +30,9 @@ import com.simorgh.proto.Skill
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.IOException
 import java.io.InputStreamReader
+import java.io.Reader
 import java.net.URL
 import javax.inject.Inject
 import kotlin.collections.joinToString
@@ -45,6 +47,66 @@ import kotlinx.coroutines.withContext
 private const val TAG = "AGSkillManagerVM"
 
 private const val SKILL_ALLOWLIST_URL = ""
+
+// SKILL.md comes from a user-supplied URL or a user-picked directory, so it is
+// untrusted input: readText() with no cap let a hostile/huge file (or a server
+// streaming forever, helped by gzip) OOM the app during validation. Real
+// skill files are a few KB; 1M chars is generous. Same for imported scripts.
+private const val MAX_SKILL_MD_CHARS = 1_000_000
+private const val MAX_SKILL_SCRIPT_CHARS = 2_000_000
+
+/** Reads at most [maxChars] chars; throws instead of truncating silently. */
+internal fun readTextBounded(reader: Reader, maxChars: Int): String {
+  val buffer = CharArray(8192)
+  val out = StringBuilder()
+  while (true) {
+    val read = reader.read(buffer)
+    if (read < 0) break
+    if (out.length + read > maxChars) {
+      throw IOException("File is too large (over $maxChars characters)")
+    }
+    out.append(buffer, 0, read)
+  }
+  return out.toString()
+}
+
+/**
+ * Skill scripts are flat files in the skill's scripts/ directory (that is how
+ * they are saved and listed). The script name in a runJs tool call comes from
+ * the model, so a name like "../../other-skill/scripts/index.html" would run
+ * another skill's script while this skill's secret is passed to it, and
+ * "?"/"#"/"%" would smuggle a query/fragment or an encoded traversal into the
+ * URL. Only a plain file name is accepted.
+ */
+internal fun isSafeSkillScriptName(scriptName: String): Boolean =
+  scriptName.isNotEmpty() &&
+    scriptName != "." &&
+    scriptName != ".." &&
+    scriptName.none { it == '/' || it == '\\' || it == '?' || it == '#' || it == '%' }
+
+/**
+ * A relative webview asset path returned by a skill must stay inside that
+ * skill's own assets/ directory: "../" segments would point the webview at
+ * another skill's files. Percent-encoded dot segments ("%2e%2e", ".%2e")
+ * must be rejected too: the check above only saw the raw segment, but URL
+ * normalization in the WebView collapses "%2e%2e/" to "../" before loading,
+ * and an encoded slash/backslash ("%2f"/"%5c") decodes to a separator when
+ * the asset loader resolves the path, so both escaped the assets/ folder.
+ * Only the path part is inspected; an encoded label in the query string
+ * (e.g. "webview.html?label=a%2Fb") stays legitimate.
+ */
+internal fun isSafeSkillAssetPath(path: String): Boolean {
+  if (path.isEmpty() || path.startsWith("/")) return false
+  val pathPart = path.substringBefore('?').substringBefore('#')
+  return pathPart.split('/').none { segment ->
+    val decoded =
+      segment
+        .replace("%2e", ".", ignoreCase = true)
+        .replace("%2f", "/", ignoreCase = true)
+        .replace("%5c", "\\", ignoreCase = true)
+    decoded == ".." || decoded.contains('/') || decoded.contains('\\')
+  }
+}
 
 val TRYOUT_CHIPS: List<SkillTryOutChip> =
   listOf(
@@ -170,6 +232,27 @@ constructor(
         for (customSkill in dataStoreCustomSkills) {
           if (!finalSkills.any { it.name == customSkill.name }) {
             finalSkills.add(customSkill)
+          } else {
+            // A name collision (e.g. an app update added a built-in skill with the
+            // same name as a user's custom skill, or duplicate custom records)
+            // must not silently delete the custom skill: step 5 writes finalSkills
+            // back to the DataStore, so dropping it here loses it permanently.
+            // Keep it under a unique suffixed name instead; its files are still
+            // found via importDirName.
+            val takenNames =
+              finalSkills.map { it.name }.toSet() + dataStoreCustomSkills.map { it.name }
+            var suffix = 1
+            var uniqueName = "${customSkill.name}-custom"
+            while (uniqueName in takenNames) {
+              suffix++
+              uniqueName = "${customSkill.name}-custom-$suffix"
+            }
+            Log.w(
+              TAG,
+              "Custom skill '${customSkill.name}' collides with an existing skill; " +
+                "keeping it as '$uniqueName'.",
+            )
+            finalSkills.add(customSkill.toBuilder().setName(uniqueName).build())
           }
         }
 
@@ -230,13 +313,20 @@ constructor(
       try {
         Log.d(TAG, "Validating skill from URL: $url")
 
-        // 1. Normalize the URL: remove trailing "/SKILL.md" or "/".
-        var normalizedUrl = url
+        // 1. Normalize the URL. A pasted URL often carries surrounding
+        // whitespace/newlines, which made URL() throw and the approved-host
+        // check miss; trailing slashes after SKILL.md (or several of them)
+        // also produced ".../SKILL.md/SKILL.md". Trim first, then strip
+        // trailing slashes and an optional trailing "/SKILL.md" in any order.
+        // A pasted query/fragment (".../skill?plain=1", ".../skill#readme",
+        // ".../SKILL.md?plain=1") must go too: appending "/SKILL.md" after it
+        // put the file name inside the query/fragment, so the fetch hit the
+        // directory page (or 404'd) instead of SKILL.md, and the stored base
+        // URL would break every later scripts/assets lookup the same way.
+        var normalizedUrl =
+          url.trim().substringBefore('#').substringBefore('?').trimEnd('/')
         if (normalizedUrl.endsWith("/SKILL.md")) {
-          normalizedUrl = normalizedUrl.dropLast("/SKILL.md".length)
-        }
-        if (normalizedUrl.endsWith("/")) {
-          normalizedUrl = normalizedUrl.dropLast(1)
+          normalizedUrl = normalizedUrl.dropLast("/SKILL.md".length).trimEnd('/')
         }
         val skillMdUrl = "$normalizedUrl/SKILL.md"
         Log.d(TAG, "Fetching SKILL.md from: $skillMdUrl")
@@ -244,8 +334,15 @@ constructor(
         // 2. Read url/SKILL.md.
         val mdContent =
           try {
-            val connection = URL(skillMdUrl).openConnection()
-            InputStreamReader(connection.getInputStream()).use { reader -> reader.readText() }
+            val connection =
+              URL(skillMdUrl).openConnection().apply {
+                // No timeouts meant a stalled server hung validation forever.
+                connectTimeout = 15_000
+                readTimeout = 30_000
+              }
+            InputStreamReader(connection.getInputStream(), Charsets.UTF_8).use { reader ->
+              readTextBounded(reader, MAX_SKILL_MD_CHARS)
+            }
           } catch (e: Exception) {
             Log.e(TAG, "Error fetching SKILL.md from $skillMdUrl", e)
             val error = "Failed to fetch SKILL.md: ${e.message}"
@@ -333,7 +430,7 @@ constructor(
     val mdContent =
       try {
         context.contentResolver.openInputStream(skillMdFile.uri)?.use { inputStream ->
-          inputStream.bufferedReader().use { it.readText() }
+          inputStream.bufferedReader().use { readTextBounded(it, MAX_SKILL_MD_CHARS) }
         }
       } catch (e: Exception) {
         Log.e(TAG, "Error reading SKILL.md for built-in check", e)
@@ -394,7 +491,7 @@ constructor(
         val mdContent =
           try {
             context.contentResolver.openInputStream(skillMdFile.uri)?.use { inputStream ->
-              inputStream.bufferedReader().use { it.readText() }
+              inputStream.bufferedReader().use { readTextBounded(it, MAX_SKILL_MD_CHARS) }
             }
           } catch (e: Exception) {
             Log.e(TAG, "Error reading SKILL.md", e)
@@ -420,23 +517,51 @@ constructor(
           val destDir = getSkillDestinationDir(originalImportDirName)
           val newImportDirName = destDir.relativeTo(context.filesDir).path
 
-          // Create the destination directory.
-          if (destDir.exists()) {
-            Log.d(TAG, "Destination directory already exists, deleting: ${destDir.path}")
-            deleteSkill(name = skillProto.name)
-          }
-          if (!destDir.exists()) {
-            destDir.mkdirs()
-          }
-
-          // Check if the skill already exists.
-          if (_uiState.value.skills.any { curSkill -> curSkill.skill.name == skillProto.name }) {
+          // Check for a name conflict BEFORE deleting anything. Replacing the skill
+          // that already lives in destDir is allowed (the UI confirmed it); a same-name
+          // skill from elsewhere is an error and must not destroy the existing one.
+          val existingSkill =
+            _uiState.value.skills.firstOrNull { it.skill.name == skillProto.name }?.skill
+          if (existingSkill != null && existingSkill.importDirName != newImportDirName) {
             setValidating(false)
             val error = "A skill with the name '${skillProto.name}' already exists."
             setValidationError(error)
             onValidationError(error)
             return@launch
           }
+
+          // The destination folder may belong to a different skill (folder name is
+          // independent of the SKILL.md name); deleting it would break that skill.
+          val folderOwner =
+            _uiState.value.skills.firstOrNull {
+              it.skill.importDirName == newImportDirName && it.skill.name != skillProto.name
+            }
+          if (folderOwner != null) {
+            setValidating(false)
+            val error =
+              "The folder is already used by skill '${folderOwner.skill.name}'."
+            setValidationError(error)
+            onValidationError(error)
+            return@launch
+          }
+
+          // Remove the replaced skill synchronously (we are on Dispatchers.IO).
+          // deleteSkill() would do this in a separate async launch whose
+          // deleteRecursively()/DataStore delete could run after the copy/add below
+          // and wipe the freshly imported files or the new DataStore entry.
+          if (existingSkill != null) {
+            _uiState.update { currentState ->
+              currentState.copy(
+                skills = currentState.skills.filter { it.skill.name != skillProto.name }
+              )
+            }
+            dataStoreRepository.deleteSkill(skillProto.name)
+          }
+          if (destDir.exists()) {
+            Log.d(TAG, "Destination directory already exists, deleting: ${destDir.path}")
+            destDir.deleteRecursively()
+          }
+          destDir.mkdirs()
 
           val sourceDocumentFile = DocumentFile.fromTreeUri(context, directoryUri)
           if (sourceDocumentFile == null) {
@@ -452,8 +577,20 @@ constructor(
             if (source.isDirectory) {
               dest.mkdirs()
               for (child in source.listFiles()) {
-                val childDest = File(dest, child.name!!)
-                copyDocumentFile(child, childDest)
+                // A document provider can return a null or path-like name; never let
+                // it crash the import or write outside the destination directory.
+                val childName = child.name
+                if (
+                  childName.isNullOrEmpty() ||
+                    childName == "." ||
+                    childName == ".." ||
+                    childName.contains('/') ||
+                    childName.contains('\\')
+                ) {
+                  Log.w(TAG, "Skipping imported file with unsafe name: $childName")
+                  continue
+                }
+                copyDocumentFile(child, File(dest, childName))
               }
             } else if (source.isFile) {
               try {
@@ -562,8 +699,9 @@ constructor(
       // Delete imported files from file system.
       if (skill.importDirName.isNotEmpty()) {
         try {
-          val skillDir = context.filesDir.resolve(skill.importDirName)
-          skillDir.deleteRecursively()
+          // importDirName is persisted data; never delete outside the files dir.
+          resolveInsideFilesDir(skill.importDirName)?.deleteRecursively()
+            ?: Log.w(TAG, "Refusing to delete outside files dir: ${skill.importDirName}")
         } catch (e: Exception) {
           Log.w(TAG, "Failed to delete skill directory: ${skill.importDirName}", e)
         }
@@ -571,6 +709,13 @@ constructor(
 
       // Delete skill from data store.
       dataStoreRepository.deleteSkill(name)
+
+      // Delete the stored secret too: it is keyed by skill name, so leaving
+      // it meant the API key stayed on disk forever and a same-named skill
+      // added later (possibly a different, untrusted one from a URL) silently
+      // inherited it -- runJs passes a saved secret to the script without
+      // ever prompting.
+      dataStoreRepository.deleteSecret(key = getSkillSecretKey(skillName = name))
     }
   }
 
@@ -603,8 +748,8 @@ constructor(
       for (skill in skillsToDelete) {
         if (skill.importDirName.isNotEmpty()) {
           try {
-            val skillDir = context.filesDir.resolve(skill.importDirName)
-            skillDir.deleteRecursively()
+            resolveInsideFilesDir(skill.importDirName)?.deleteRecursively()
+              ?: Log.w(TAG, "Refusing to delete outside files dir: ${skill.importDirName}")
           } catch (e: Exception) {
             Log.w(TAG, "Failed to delete skill directory: ${skill.importDirName}", e)
           }
@@ -613,6 +758,11 @@ constructor(
 
       // Delete skills from data store.
       dataStoreRepository.deleteSkills(names)
+
+      // Same secret cleanup as deleteSkill, for every deleted name.
+      for (name in names) {
+        dataStoreRepository.deleteSecret(key = getSkillSecretKey(skillName = name))
+      }
     }
   }
 
@@ -679,6 +829,12 @@ constructor(
   }
 
   fun getJsSkillUrl(skillName: String, scriptName: String): String? {
+    val safeScriptName = scriptName.trim()
+    // Empty is allowed: the skill tester loads the scripts/ directory itself.
+    if (safeScriptName.isNotEmpty() && !isSafeSkillScriptName(safeScriptName)) {
+      Log.w(TAG, "Rejecting unsafe skill script name: $scriptName")
+      return null
+    }
     val skill = getSkill(name = skillName) ?: return null
     var baseUrl = ""
     // Construct a local URL for imported skill and built-in skills.
@@ -692,15 +848,26 @@ constructor(
     if (baseUrl.isEmpty()) {
       return null
     }
-    return "$baseUrl/scripts/$scriptName"
+    return "$baseUrl/scripts/$safeScriptName"
   }
 
   fun getJsSkillWebviewUrl(skillName: String, url: String): String {
-    val skill = getSkill(name = skillName) ?: return url
+    // A blank url (skill returned webview:{} or only spaces) is not a page:
+    // it used to resolve to ".../assets/ " and render a blank webview
+    // bubble. Trim like getJsSkillUrl trims the script name, and report
+    // blank as "" so callers can skip showing anything.
+    val trimmedUrl = url.trim()
+    if (trimmedUrl.isEmpty()) return ""
+    val skill = getSkill(name = skillName) ?: return trimmedUrl
 
-    // Return the url if it is an absolute url.
-    if (url.startsWith("http")) {
-      return url
+    // Return the url if it is an absolute http(s) url. A bare "http" prefix
+    // check also matched relative asset names like "http-guide.html".
+    if (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://")) {
+      return trimmedUrl
+    }
+    if (!isSafeSkillAssetPath(trimmedUrl)) {
+      Log.w(TAG, "Rejecting unsafe skill webview asset path: $url")
+      return ""
     }
 
     var baseUrl = ""
@@ -713,9 +880,9 @@ constructor(
       baseUrl = skill.skillUrl
     }
     if (baseUrl.isEmpty()) {
-      return url
+      return trimmedUrl
     }
-    return "$baseUrl/assets/$url"
+    return "$baseUrl/assets/$trimmedUrl"
   }
 
   fun getSelectedSkillsNamesAndDescriptions(): String {
@@ -743,17 +910,30 @@ constructor(
         if (isNewSkill) {
           Log.d(TAG, "Saving new skill: $name")
 
-          // Check for name conflict
-          if (_uiState.value.skills.any { it.skill.name == name }) {
-            val error = "A skill with the name '${name}' already exists."
+          // Check for a name conflict against the normalized name, which is
+          // what actually gets stored: checking the raw input let "qr code"
+          // (or "qr/code") create a second skill named "qr-code" next to the
+          // built-in/URL one, after which select/delete/load by name hit
+          // both records. The directory check below only caught owners of
+          // skills/<name>, not built-in or URL skills.
+          val normalizedName = normalizeSkillDirName(name)
+          if (_uiState.value.skills.any { it.skill.name == normalizedName }) {
+            val error = "A skill with the name '${normalizedName}' already exists."
             Log.w(TAG, error)
             onError(error)
             return@launch
           }
-
-          val normalizedName = name.replace("\\s+".toRegex(), "-")
           val skillDestDir = context.filesDir.resolve("skills/${normalizedName}")
           val scriptDestDir = File(skillDestDir, "scripts")
+          // The folder name of an imported skill is independent of its skill name, so
+          // skills/<name> may belong to a different existing skill. Never delete that.
+          val destRelativePath = skillDestDir.relativeTo(context.filesDir).path
+          if (_uiState.value.skills.any { it.skill.importDirName == destRelativePath }) {
+            val error = "A skill directory already exists for '${normalizedName}'."
+            Log.w(TAG, error)
+            onError(error)
+            return@launch
+          }
           // If the directory exists from a previous failed attempt, clear it.
           if (skillDestDir.exists()) {
             Log.w(
@@ -795,19 +975,31 @@ constructor(
           val existingSkill = existingSkillState.skill
 
           val oldName = existingSkill.name
-          val normalizedNewName = name.replace("\\s+".toRegex(), "-")
-          val newSkillDestDir = context.filesDir.resolve("skills/${normalizedNewName}")
-          val newScriptDestDir = File(newSkillDestDir, "scripts")
-          val newSkillMdFile = File(newSkillDestDir, "SKILL.md")
+          val normalizedNewName = normalizeSkillDirName(name)
 
           if (existingSkill.builtIn) {
             onError("Cannot edit built-in skills.")
             return@launch
           }
 
+          val isRename = oldName != normalizedNewName
+          // Without a rename, edits must go to the skill's real directory. An imported
+          // skill's folder name (importDirName) can differ from its skill name, and
+          // loadSkillScriptsContent()/getJsSkillUrl() read from importDirName, so
+          // writing to skills/<name> would silently lose the edit (or overwrite a
+          // different skill that owns that folder).
+          val newSkillDestDir =
+            if (!isRename && existingSkill.importDirName.isNotEmpty()) {
+              context.filesDir.resolve(existingSkill.importDirName)
+            } else {
+              context.filesDir.resolve("skills/${normalizedNewName}")
+            }
+          val newScriptDestDir = File(newSkillDestDir, "scripts")
+          val newSkillMdFile = File(newSkillDestDir, "SKILL.md")
+
           var updatedImportDirName = existingSkill.importDirName
 
-          if (oldName != normalizedNewName) {
+          if (isRename) {
             Log.d(TAG, "Renaming skill from $oldName to $normalizedNewName")
 
             // Check for name conflict with the new name
@@ -819,7 +1011,19 @@ constructor(
             }
 
             val oldSkillDestDir = context.filesDir.resolve(existingSkill.importDirName)
-            if (oldSkillDestDir.exists()) {
+            // The target folder may belong to another skill (folder names are
+            // independent of skill names) or be left over; renaming onto it would
+            // fail obscurely or destroy its files.
+            if (
+              newSkillDestDir.exists() &&
+                newSkillDestDir.canonicalFile != oldSkillDestDir.canonicalFile
+            ) {
+              val error = "A skill directory already exists for '${normalizedNewName}'."
+              Log.w(TAG, error)
+              onError(error)
+              return@launch
+            }
+            if (existingSkill.importDirName.isNotEmpty() && oldSkillDestDir.exists()) {
               Log.d(
                 TAG,
                 "Renaming directory from ${oldSkillDestDir.path} to ${newSkillDestDir.path}",
@@ -837,15 +1041,44 @@ constructor(
               // If the old directory doesn't exist, create the new one.
               newSkillDestDir.mkdirs()
             }
+            // Point the record at the directory we are about to write to, also when
+            // the old directory was missing (previously it kept the stale path).
+            updatedImportDirName = newSkillDestDir.relativeTo(context.filesDir).path
+          } else if (existingSkill.importDirName.isEmpty()) {
+            // Skill had no local directory yet (e.g. added from a URL): adopt the
+            // directory we write to so scripts/URL lookups find it afterwards, unless
+            // that folder already belongs to a different skill.
+            val destRelativePath = newSkillDestDir.relativeTo(context.filesDir).path
+            if (
+              _uiState.value.skills.any {
+                it.skill.name != oldName && it.skill.importDirName == destRelativePath
+              }
+            ) {
+              val error = "A skill directory already exists for '${normalizedNewName}'."
+              Log.w(TAG, error)
+              onError(error)
+              return@launch
+            }
+            updatedImportDirName = destRelativePath
           }
+
+          // writeSkillMd() does not create parent directories.
+          newSkillDestDir.mkdirs()
 
           // Update SKILL.md
           writeSkillMd(newSkillMdFile, normalizedNewName, description, instructions)
 
-          // Update scripts: Clear existing scripts and save new ones.
-          newScriptDestDir.deleteRecursively()
-          newScriptDestDir.mkdirs()
-          saveScripts(newScriptDestDir, scriptsContent)
+          // Update scripts. saveScripts() clears the directory itself;
+          // deleting it recursively here first would also destroy a script
+          // that could not be loaded into the editor (too large/unreadable)
+          // before saveScripts() gets the chance to preserve it. Only a
+          // skill that already owned this directory gets preservation: a
+          // URL skill adopting a leftover folder must not inherit its files.
+          saveScripts(
+            newScriptDestDir,
+            scriptsContent,
+            preserveUnreadable = existingSkill.importDirName.isNotEmpty(),
+          )
 
           // Update skill proto in state and data store
           val updatedSkill =
@@ -868,6 +1101,21 @@ constructor(
 
           // Update data store
           updateSkillInDataStore(oldName, updatedSkill)
+
+          // The secret is keyed by skill name: migrate it on rename instead
+          // of orphaning it under the old name (where a future same-named
+          // skill would silently inherit it) and re-prompting under the new.
+          if (isRename) {
+            val savedSecret =
+              dataStoreRepository.readSecret(key = getSkillSecretKey(skillName = oldName))
+            if (!savedSecret.isNullOrEmpty()) {
+              dataStoreRepository.saveSecret(
+                key = getSkillSecretKey(skillName = normalizedNewName),
+                value = savedSecret,
+              )
+            }
+            dataStoreRepository.deleteSecret(key = getSkillSecretKey(skillName = oldName))
+          }
           onSuccess()
         }
       } catch (e: Exception) {
@@ -899,12 +1147,18 @@ constructor(
       for (file in scriptDir.listFiles() ?: emptyArray()) {
         if (file.isFile && (file.name.endsWith(".html") || file.name.endsWith(".js"))) {
           try {
-            val content = file.readText()
+            val content = file.bufferedReader().use { readTextBounded(it, MAX_SKILL_SCRIPT_CHARS) }
             scriptsContent[file.name] = content
             Log.d(TAG, "Loaded script ${file.name} for skill ${skill.name}")
           } catch (e: Exception) {
+            // Omit the entry instead of an empty-string placeholder: "" is
+            // indistinguishable from a genuinely empty script, so saving an
+            // unrelated edit (e.g. the description) rewrote a too-large or
+            // unreadable script -- a bundled index.html over the read cap is
+            // realistic for an imported skill -- as an empty file and broke
+            // the skill. saveScripts() preserves on-disk scripts that are
+            // absent from the map and still cannot be read.
             Log.e(TAG, "Error reading script file ${file.name} for skill ${skill.name}", e)
-            scriptsContent[file.name] = "" // Use empty string on error
           }
         }
       }
@@ -919,6 +1173,10 @@ constructor(
       return
     }
 
+    if (!isSafeSkillScriptName(scriptName)) {
+      Log.w(TAG, "Rejecting unsafe script name for delete: $scriptName")
+      return
+    }
     viewModelScope.launch(Dispatchers.IO) {
       val skillDir = context.filesDir.resolve(skill.importDirName)
       val scriptDir = File(skillDir, "scripts")
@@ -965,13 +1223,46 @@ constructor(
     skillMdFile.writeText(mdContent)
   }
 
-  private fun saveScripts(scriptDestDir: File, scriptsContent: Map<String, String>) {
+  private fun saveScripts(
+    scriptDestDir: File,
+    scriptsContent: Map<String, String>,
+    preserveUnreadable: Boolean = false,
+  ) {
+    // A corrupt import can leave "scripts" as a plain file; the old
+    // deleteRecursively() in the edit path removed it before recreating
+    // the directory, so keep that recovery here.
+    if (scriptDestDir.isFile) scriptDestDir.delete()
     scriptDestDir.mkdirs() // Ensure directory exists
 
-    // Clear existing files in the script directory
-    scriptDestDir.listFiles()?.forEach { it.delete() }
+    // Clear existing files in the script directory, except a script that
+    // is absent from the editor map and still cannot be read back (over
+    // the load cap or unreadable): it was omitted by
+    // loadSkillScriptsContent(), not deleted by the user -- an explicit
+    // delete removes the file immediately, and a readable file absent
+    // from the map is cleared as before.
+    scriptDestDir.listFiles()?.forEach { existing ->
+      val keep =
+        preserveUnreadable &&
+          existing.isFile &&
+          (existing.name.endsWith(".html") || existing.name.endsWith(".js")) &&
+          existing.name !in scriptsContent &&
+          try {
+            existing.bufferedReader().use { readTextBounded(it, MAX_SKILL_SCRIPT_CHARS) }
+            false
+          } catch (e: Exception) {
+            Log.w(TAG, "Preserving unreadable script ${existing.name} during skill edit save", e)
+            true
+          }
+      if (!keep) {
+        if (existing.isDirectory) existing.deleteRecursively() else existing.delete()
+      }
+    }
 
     for ((scriptName, content) in scriptsContent) {
+      if (!isSafeSkillScriptName(scriptName)) {
+        Log.w(TAG, "Skipping script with unsafe name: $scriptName")
+        continue
+      }
       val scriptFile = File(scriptDestDir, scriptName)
       Log.d(TAG, "Saving script: ${scriptFile.path}")
       try {
@@ -984,9 +1275,13 @@ constructor(
   }
 
   private fun updateSkillInDataStore(oldName: String, updatedSkill: Skill) {
-    val allSkills = dataStoreRepository.getAllSkills()
-    val updatedList = allSkills.map { if (it.name == oldName) updatedSkill else it }
-    dataStoreRepository.setSkills(updatedList)
+    // Transform inside updateData, not read-map-write: delete/toggle/add run
+    // on Dispatchers.IO too, and a stale snapshot written back here
+    // resurrected deleted skills (files already deleted), reverted fresh
+    // toggles, and dropped newly added skills from disk.
+    dataStoreRepository.updateSkills { allSkills ->
+      allSkills.map { if (it.name == oldName) updatedSkill else it }
+    }
   }
 
   private fun getSkillSource(skill: Skill): SkillSource {
@@ -1038,11 +1333,21 @@ constructor(
     }
   }
 
+  /**
+   * The skill name that may leave the device in analytics: the real name
+   * only for built-in/featured skills, "custom_skill" for everything the
+   * user added themselves (and for an unknown skill).
+   */
+  fun getSkillAnalyticsName(skill: Skill?): String {
+    if (skill == null) return "custom_skill"
+    val source = getSkillSource(skill)
+    return if (source == SkillSource.BUILTIN || source == SkillSource.FEATURED) skill.name
+    else "custom_skill"
+  }
+
   private fun getSkillLoggingParams(skill: Skill): Bundle {
     val source = getSkillSource(skill)
-    val skillName =
-      if (source == SkillSource.BUILTIN || source == SkillSource.FEATURED) skill.name
-      else "custom_skill"
+    val skillName = getSkillAnalyticsName(skill)
     val bundle =
       Bundle().apply {
         putString("source", source.sourceName)
@@ -1053,9 +1358,41 @@ constructor(
   }
 
   private fun getSkillDestinationDir(originalImportDirName: String): File {
-    val normalizedDirName = originalImportDirName.replace("\\s+".toRegex(), "-")
-    val newImportDirName = "skills/${normalizedDirName}"
-    return context.filesDir.resolve(newImportDirName)
+    return context.filesDir.resolve("skills/${normalizeSkillDirName(originalImportDirName)}")
+  }
+
+  /**
+   * Turns a skill/folder name into a single safe path segment. Names come from the
+   * user, a SKILL.md file, or a document provider's display name, so they may contain
+   * path separators or ".." that would otherwise escape the skills directory (and a
+   * later deleteRecursively() would then delete outside it).
+   */
+  private fun normalizeSkillDirName(name: String): String {
+    // The normalized name is both the on-disk directory under skills/ and a
+    // path segment of the local URL the skill's scripts/assets are loaded
+    // from ("$LOCAL_URL_BASE/<dir>/scripts/..."), built by string
+    // concatenation in getJsSkillUrl/getJsSkillWebviewUrl. A '?' or '#' in
+    // the name turned the rest of that URL into a query/fragment, so the
+    // script was never found and the skill silently never ran; a '%' made
+    // an invalid percent-escape in the path. Map them to '-' like the path
+    // separators.
+    val normalized =
+      name
+        .replace("\\s+".toRegex(), "-")
+        .replace('/', '-')
+        .replace('\\', '-')
+        .replace('?', '-')
+        .replace('#', '-')
+        .replace('%', '-')
+        .trim('.')
+    return normalized.ifEmpty { "skill" }
+  }
+
+  /** Resolves [relativePath] only if it stays strictly inside the app files dir. */
+  private fun resolveInsideFilesDir(relativePath: String): File? {
+    val base = context.filesDir.canonicalFile
+    val target = File(base, relativePath).canonicalFile
+    return if (target.path.startsWith(base.path + File.separator)) target else null
   }
 
   companion object {
@@ -1229,7 +1566,9 @@ fun getDisplayName(context: Context, uri: Uri): String {
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
       val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
       if (nameIndex != -1 && cursor.moveToFirst()) {
-        name = cursor.getString(nameIndex)
+        // A provider may return a null DISPLAY_NAME; assigning it to the
+        // non-null name crashed below on name.ifEmpty, outside this try.
+        name = cursor.getString(nameIndex) ?: ""
       }
     }
   } catch (e: Exception) {
@@ -1238,16 +1577,65 @@ fun getDisplayName(context: Context, uri: Uri): String {
   return name.ifEmpty { uri.path?.substringAfterLast('/') ?: "Unknown" }
 }
 
+// A skill's JS result is untrusted: an unbounded base64 string (or a small
+// file declaring huge dimensions, e.g. 20000x20000) OOM-killed the app when
+// decoded at full size. Cap the payload (~10 MB decoded) and downsample to
+// at most 2048px on the long edge, which is plenty for a chat bubble.
+private const val MAX_SKILL_IMAGE_BASE64_CHARS = 14_000_000
+private const val MAX_SKILL_IMAGE_DIMENSION = 2048
+
+/**
+ * True only when [base64String] actually decodes to an image. The agent
+ * tool layer used to count any non-blank base64 as "shown", but the chat
+ * screen silently drops whatever [decodeBase64ToBitmap] cannot decode --
+ * so a skill returning garbage base64 (or valid base64 of non-image bytes)
+ * with a blank result text was reported to the model as a successful
+ * image the user never saw. Probe the bounds here (no full decode) so the
+ * caller can fail the empty result instead.
+ */
+fun isDecodableSkillImageBase64(base64String: String): Boolean {
+  return try {
+    val pureBase64 = base64String.substringAfter(",")
+    if (pureBase64.length > MAX_SKILL_IMAGE_BASE64_CHARS) {
+      false
+    } else {
+      val imageBytes = Base64.decode(pureBase64)
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+      bounds.outWidth > 0 && bounds.outHeight > 0
+    }
+  } catch (e: java.lang.Exception) {
+    false
+  }
+}
+
 fun decodeBase64ToBitmap(base64String: String): Bitmap? {
   return try {
     // 1. Clean the string (remove headers if present)
     val pureBase64 = base64String.substringAfter(",")
+    if (pureBase64.length > MAX_SKILL_IMAGE_BASE64_CHARS) {
+      Log.w(TAG, "Skill image base64 too large: ${pureBase64.length} chars")
+      return null
+    }
 
     // 2. Decode the Base64 string into a byte array
     val imageBytes = Base64.decode(pureBase64)
 
-    // 3. Convert the byte array into a Bitmap
-    BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+    // 3. Probe dimensions first, then decode downsampled.
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+      return null
+    }
+    var sampleSize = 1
+    while (
+      bounds.outWidth / sampleSize > MAX_SKILL_IMAGE_DIMENSION ||
+        bounds.outHeight / sampleSize > MAX_SKILL_IMAGE_DIMENSION
+    ) {
+      sampleSize *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options)
   } catch (e: java.lang.Exception) {
     e.printStackTrace()
     null

@@ -12,6 +12,13 @@ async function digestMessage(message) {
 window['simorgh_get_result'] = async (data) => {
   try {
     const jsonData = JSON.parse(data);
+    // TextEncoder coerces non-strings instead of failing: a missing text
+    // hashes the empty string, null hashes "null" and an object hashes
+    // "[object Object]", all reported as a successful hash of the wrong
+    // input. Reject anything that is not a string so the model can retry.
+    if (typeof jsonData['text'] !== 'string') {
+      throw new Error("Parameter 'text' is required and must be a string.");
+    }
     return JSON.stringify(await digestMessage(jsonData['text']));
   } catch (e) {
     console.error(e);

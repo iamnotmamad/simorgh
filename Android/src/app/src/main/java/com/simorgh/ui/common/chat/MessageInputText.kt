@@ -20,6 +20,7 @@ import androidx.annotation.StringRes
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -122,7 +123,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
-import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -130,7 +130,6 @@ import com.simorgh.R
 import com.simorgh.common.AudioClip
 import com.simorgh.common.convertWavToMonoWithMaxSeconds
 import com.simorgh.common.decodeSampledBitmapFromUri
-import com.simorgh.common.rotateBitmap
 import com.simorgh.data.MAX_AUDIO_CLIP_COUNT
 import com.simorgh.data.MAX_IMAGE_COUNT
 import com.simorgh.data.MAX_IMAGE_COUNT_AI_CORE
@@ -140,7 +139,6 @@ import com.simorgh.data.Task
 import com.simorgh.ui.common.getTaskIconColor
 import com.simorgh.ui.modelmanager.ModelManagerViewModel
 import com.simorgh.ui.theme.bodyLargeNarrow
-import java.io.FileInputStream
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -203,11 +201,21 @@ fun MessageInputText(
   var pickedImages by remember { mutableStateOf<List<Bitmap>>(listOf()) }
   var pickedAudioClips by remember { mutableStateOf<List<AudioClip>>(listOf()) }
   var pickedFiles by remember { mutableStateOf<List<ChatMessageFile>>(listOf()) }
+  // Bumped on every send. Picked media decodes asynchronously on IO, and
+  // the user can send a text message before the thumbnails land; without
+  // this, the late decode callback re-attached the media to the NEXT
+  // message, so it rode along with a prompt it was never picked for.
+  var attachmentGeneration by remember { mutableIntStateOf(0) }
   var hasFrontCamera by remember { mutableStateOf(false) }
   val sensorObserver = remember { SensorObserver(context) }
   var showEditor by remember { mutableStateOf(false) }
 
-  val updatePickedImages: (List<Bitmap>) -> Unit = { bitmaps ->
+  val updatePickedImages: (List<Bitmap>) -> Unit = updateImages@{ bitmaps ->
+    // A decode finishing after switching to a text-only model must not
+    // re-attach images the model-switch effect just cleared.
+    if (!modelManagerUiState.selectedModel.llmSupportImage) {
+      return@updateImages
+    }
     val isAiCore = modelManagerUiState.selectedModel.runtimeType == RuntimeType.AICORE
     var limit = MAX_IMAGE_COUNT
     if (isAiCore) {
@@ -229,7 +237,10 @@ fun MessageInputText(
       }
   }
 
-  val updatePickedAudioClips: (List<AudioClip>) -> Unit = { audioDataList ->
+  val updatePickedAudioClips: (List<AudioClip>) -> Unit = updateAudio@{ audioDataList ->
+    if (!modelManagerUiState.selectedModel.llmSupportAudio) {
+      return@updateAudio
+    }
     val maxAllowedForThisMessage = (MAX_AUDIO_CLIP_COUNT - audioClipMessageCount).coerceAtLeast(0)
 
     val combinedSize = pickedAudioClips.size + audioDataList.size
@@ -248,6 +259,43 @@ fun MessageInputText(
   LaunchedEffect(pickedImages) { onPickedImagesChanged(pickedImages) }
 
   LaunchedEffect(pickedAudioClips) { onPickedAudioClipsChanged(pickedAudioClips) }
+
+  // Attachments picked for one model must not ride along after switching to
+  // a model that cannot consume them: the picker is gated by the selected
+  // model, but the already-picked lists were not, so an image/audio clip
+  // picked under a multimodal model was still sent to a text-only model
+  // (and an over-limit set to an AICore model). Drop/trim to what the newly
+  // selected model accepts.
+  val selectedModel = modelManagerUiState.selectedModel
+  LaunchedEffect(
+    selectedModel.name,
+    selectedModel.llmSupportImage,
+    selectedModel.llmSupportAudio,
+    selectedModel.runtimeType,
+    imageCount,
+    audioClipMessageCount,
+  ) {
+    if (!selectedModel.llmSupportImage) {
+      if (pickedImages.isNotEmpty()) pickedImages = listOf()
+    } else {
+      val limit =
+        if (selectedModel.runtimeType == RuntimeType.AICORE) {
+          MAX_IMAGE_COUNT_AI_CORE
+        } else {
+          MAX_IMAGE_COUNT
+        }
+      val maxAllowed = (limit - imageCount).coerceAtLeast(0)
+      if (pickedImages.size > maxAllowed) pickedImages = pickedImages.take(maxAllowed)
+    }
+    if (!selectedModel.llmSupportAudio) {
+      if (pickedAudioClips.isNotEmpty()) pickedAudioClips = listOf()
+    } else {
+      val maxAllowed = (MAX_AUDIO_CLIP_COUNT - audioClipMessageCount).coerceAtLeast(0)
+      if (pickedAudioClips.size > maxAllowed) {
+        pickedAudioClips = pickedAudioClips.take(maxAllowed)
+      }
+    }
+  }
 
   // Permission request when taking picture.
   val takePicturePermissionLauncher =
@@ -280,11 +328,14 @@ fun MessageInputText(
       // Callback is invoked after the user selects media items or closes the
       // photo picker.
       if (uris.isNotEmpty()) {
+        val generation = attachmentGeneration
         scope.launch(Dispatchers.IO) {
           handleImagesSelected(
             context = context,
             uris = uris,
-            onImagesSelected = { bitmaps -> updatePickedImages(bitmaps) },
+            onImagesSelected = { bitmaps ->
+              if (generation == attachmentGeneration) updatePickedImages(bitmaps)
+            },
           )
         }
       }
@@ -297,12 +348,13 @@ fun MessageInputText(
       if (result.resultCode == android.app.Activity.RESULT_OK) {
         result.data?.data?.let { uri ->
           Log.d(TAG, "Picked wav file: $uri")
+          val generation = attachmentGeneration
           scope.launch(Dispatchers.IO) {
             handleAudioWavSelected(
               context = context,
               uri = uri,
               onAudioSelected = { audioClip ->
-                updatePickedAudioClips(
+                if (generation == attachmentGeneration) updatePickedAudioClips(
                   listOf(
                     AudioClip(audioData = audioClip.audioData, sampleRate = audioClip.sampleRate)
                   )
@@ -319,18 +371,21 @@ fun MessageInputText(
   val pickFile =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) {
+        val generation = attachmentGeneration
         scope.launch(Dispatchers.IO) {
           try {
             val fileName = getFileNameFromUri(context, uri) ?: "file"
             val mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
             
             scope.launch(Dispatchers.Main) {
+              if (generation == attachmentGeneration) {
                 pickedFiles = pickedFiles + ChatMessageFile(
                     fileName = fileName,
                     mimeType = mimeType,
                     uri = uri,
                     side = ChatSide.USER
                 )
+              }
             }
           } catch (e: Exception) {
             Log.e(TAG, "Failed to read file", e)
@@ -688,10 +743,16 @@ fun MessageInputText(
                   } else {
                     val isModelSelected = modelManagerUiState.selectedModel.name != "empty"
                     IconButton(
-                      enabled = isModelSelected && !inProgress && !isResettingSession && (curMessage.isNotEmpty() || pickedAudioClips.isNotEmpty() || pickedFiles.isNotEmpty()),
+                      // pickedImages must count here: createMessagesToSend and the
+                      // generation path already handle an image with no text, but
+                      // the button stayed disabled for an image-only message.
+                      // isNotBlank (not isNotEmpty) so spaces alone cannot send
+                      // an empty message list.
+                      enabled = isModelSelected && !inProgress && !isResettingSession && (curMessage.isNotBlank() || pickedImages.isNotEmpty() || pickedAudioClips.isNotEmpty() || pickedFiles.isNotEmpty()),
                       onClick = {
                         val message = curMessage.trim()
                         onSendMessage(createMessagesToSend(pickedImages, pickedAudioClips, pickedFiles, message))
+                        attachmentGeneration++
                         pickedImages = listOf()
                         pickedAudioClips = listOf()
                         pickedFiles = listOf()
@@ -756,6 +817,7 @@ fun MessageInputText(
             text = item,
           )
         )
+        attachmentGeneration++
         pickedImages = listOf()
         pickedAudioClips = listOf()
         pickedFiles = listOf()
@@ -767,9 +829,22 @@ fun MessageInputText(
   }
 
   if (showCameraCaptureBottomSheet) {
+    // takePicture is asynchronous on the camera executor and its callback
+    // used to attach unconditionally: a double-tap on the shutter queued
+    // two captures and attached the photo twice, and closing the sheet
+    // while a capture was in flight still attached the photo the user had
+    // just cancelled (it then rode along with the next message). One
+    // capture at a time, and a result that lands after the sheet was
+    // dismissed/disposed -- or after a send bumped attachmentGeneration --
+    // is dropped. Atomics because the callback runs on the executor.
+    val captureInFlight = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val captureSheetDismissed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     ModalBottomSheet(
       sheetState = cameraCaptureSheetState,
-      onDismissRequest = { showCameraCaptureBottomSheet = false },
+      onDismissRequest = {
+        captureSheetDismissed.set(true)
+        showCameraCaptureBottomSheet = false
+      },
     ) {
       val lifecycleOwner = LocalLifecycleOwner.current
       val previewUseCase = remember { androidx.camera.core.Preview.Builder().build() }
@@ -823,6 +898,7 @@ fun MessageInputText(
 
       DisposableEffect(Unit) { // Or key on lifecycleOwner if it makes more sense
         onDispose {
+          captureSheetDismissed.set(true)
           cameraProvider?.unbindAll() // Unbind all use cases from the camera provider
           if (!executor.isShutdown) {
             executor.shutdown() // Shut down the executor service
@@ -845,6 +921,7 @@ fun MessageInputText(
         // Close button.
         IconButton(
           onClick = {
+            captureSheetDismissed.set(true)
             scope.launch {
               cameraCaptureSheetState.hide()
               showCameraCaptureBottomSheet = false
@@ -873,28 +950,44 @@ fun MessageInputText(
               .size(size = 64.dp)
               .border(width = 2.dp, color = MaterialTheme.colorScheme.onPrimary, CircleShape),
           onClick = {
+            if (!captureInFlight.compareAndSet(false, true)) {
+              return@IconButton
+            }
+            val generation = attachmentGeneration
             val callback =
               object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
                   try {
-                    var bitmap = image.toBitmap()
-                    val rotation = sensorObserver.currentRotation + image.imageInfo.rotationDegrees
-                    bitmap =
-                      if (rotation != 0) {
-                        val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-                      } else bitmap
-                    bitmap = resizeBitmap(originalBitmap = bitmap)
-                    updatePickedImages(listOf(bitmap))
+                    if (!captureSheetDismissed.get() && generation == attachmentGeneration) {
+                      var bitmap = image.toBitmap()
+                      val rotation = sensorObserver.currentRotation + image.imageInfo.rotationDegrees
+                      bitmap =
+                        if (rotation != 0) {
+                          val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                          Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+                        } else bitmap
+                      bitmap = resizeBitmap(originalBitmap = bitmap)
+                      updatePickedImages(listOf(bitmap))
+                    }
                   } catch (e: Exception) {
                     Log.e(TAG, "Failed to process image", e)
                   } finally {
                     image.close()
-                    scope.launch {
-                      cameraCaptureSheetState.hide()
-                      showCameraCaptureBottomSheet = false
+                    if (!captureSheetDismissed.get()) {
+                      scope.launch {
+                        cameraCaptureSheetState.hide()
+                        showCameraCaptureBottomSheet = false
+                      }
                     }
                   }
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                  // Without this a failed capture left the sheet up with no
+                  // feedback and (now) the in-flight flag set, so the
+                  // shutter could never be retried.
+                  Log.e(TAG, "Failed to capture image", exception)
+                  captureInFlight.set(false)
                 }
               }
             imageCaptureUseCase.takePicture(executor, callback)
@@ -965,27 +1058,8 @@ private fun handleImagesSelected(
   for (uri in uris) {
     val bitmap: Bitmap? =
       try {
-        val inputStream =
-          if (uri.scheme == null || uri.scheme == "file") {
-            FileInputStream(uri.path ?: "")
-          } else {
-            context.contentResolver.openInputStream(uri)
-          }
-        if (inputStream != null) {
-          // Read the EXIF metadata from the picture and rotate it correctly.
-          val exif = ExifInterface(inputStream)
-          val orientation =
-            exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-          // You MUST close the first input stream before opening another one on the same URI.
-          inputStream.close()
-
-          // The let block will now return the rotated bitmap
-          decodeSampledBitmapFromUri(context, uri, 1024, 1024)?.let { originalBitmap ->
-            rotateBitmap(bitmap = originalBitmap, orientation = orientation)
-          }
-        } else {
-          null
-        }
+        // decodeSampledBitmapFromUri applies the EXIF orientation itself.
+        decodeSampledBitmapFromUri(context, uri, 1024, 1024)
       } catch (e: Exception) {
         e.printStackTrace()
         null
@@ -1014,38 +1088,51 @@ private fun handleAudioWavSelected(
  * aspect ratio.
  */
 private fun resizeBitmap(originalBitmap: Bitmap, size: Int = 1024): Bitmap {
-  val originalWidth = originalBitmap.width
-  val originalHeight = originalBitmap.height
-
-  // Return the original bitmap if it's already within the specified size.
-  if (originalWidth <= size && originalHeight <= size) {
+  val dimensions = resizedBitmapDimensions(originalBitmap.width, originalBitmap.height, size)
+  if (dimensions.first == originalBitmap.width && dimensions.second == originalBitmap.height) {
     return originalBitmap
   }
+  val (newWidth, newHeight) = dimensions
 
-  val aspectRatio: Float = originalWidth.toFloat() / originalHeight.toFloat()
-  val newWidth: Int
-  val newHeight: Int
-
-  if (aspectRatio > 1) {
-    // Landscape or square orientation
-    newWidth = size
-    newHeight = (size / aspectRatio).toInt()
-  } else {
-    // Portrait orientation
-    newHeight = size
-    newWidth = (size * aspectRatio).toInt()
-  }
-
-  Log.d(TAG, "Resizing image from $originalWidth x $originalHeight to $newWidth x $newHeight")
+  Log.d(
+    TAG,
+    "Resizing image from ${originalBitmap.width} x ${originalBitmap.height} to $newWidth x $newHeight",
+  )
 
   // Create a new scaled bitmap using the calculated dimensions
   return originalBitmap.scale(newWidth, newHeight)
 }
 
+internal fun resizedBitmapDimensions(
+  originalWidth: Int,
+  originalHeight: Int,
+  size: Int,
+): Pair<Int, Int> {
+  if (originalWidth <= size && originalHeight <= size) {
+    return originalWidth to originalHeight
+  }
+
+  val aspectRatio: Float = originalWidth.toFloat() / originalHeight.toFloat()
+  return if (aspectRatio > 1) {
+    // Landscape or square orientation
+    size.coerceAtLeast(1) to (size / aspectRatio).toInt().coerceAtLeast(1)
+  } else {
+    // Portrait orientation
+    (size * aspectRatio).toInt().coerceAtLeast(1) to size.coerceAtLeast(1)
+  }
+}
+
 private fun getFileNameFromUri(context: Context, uri: Uri): String? {
   var result: String? = null
   if (uri.scheme == "content") {
-    val cursor = context.contentResolver.query(uri, null, null, null, null)
+    // query() can throw when the grant was revoked or the provider died;
+    // fall through to the path-based name instead of crashing/dropping it.
+    val cursor =
+      try {
+        context.contentResolver.query(uri, null, null, null, null)
+      } catch (e: Exception) {
+        null
+      }
     try {
       if (cursor != null && cursor.moveToFirst()) {
         val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
@@ -1058,13 +1145,18 @@ private fun getFileNameFromUri(context: Context, uri: Uri): String? {
     }
   }
   if (result == null) {
-    result = uri.path
-    val cut = result?.lastIndexOf('/') ?: -1
-    if (cut != -1) {
-      result = result?.substring(cut + 1)
-    }
+    result = fileNameFromPath(uri.path)
   }
   return result
+}
+
+internal fun fileNameFromPath(path: String?): String? {
+  val cut = path?.lastIndexOf('/') ?: -1
+  return if (cut != -1) {
+    path?.substring(cut + 1)
+  } else {
+    path
+  }
 }
 
 private fun checkFrontCamera(context: Context, callback: (Boolean) -> Unit) {
@@ -1096,10 +1188,7 @@ private fun createMessagesToSend(
   // Add image message.
   if (pickedImages.isNotEmpty()) {
     // Cap the number of image messages.
-    var curPickedImages = pickedImages.toList()
-    if (curPickedImages.size > MAX_IMAGE_COUNT) {
-      curPickedImages = curPickedImages.subList(fromIndex = 0, toIndex = MAX_IMAGE_COUNT)
-    }
+    val curPickedImages = capMessagesToSend(pickedImages.toList(), MAX_IMAGE_COUNT)
     messages.add(
       ChatMessageImage(
         bitmaps = curPickedImages,
@@ -1123,10 +1212,7 @@ private fun createMessagesToSend(
     }
   }
   // Cap the number of audio messages.
-  if (audioMessages.size > MAX_AUDIO_CLIP_COUNT) {
-    audioMessages = audioMessages.subList(fromIndex = 0, toIndex = MAX_AUDIO_CLIP_COUNT)
-  }
-  messages.addAll(audioMessages)
+  messages.addAll(capMessagesToSend(audioMessages, MAX_AUDIO_CLIP_COUNT))
 
   // Add file messages.
   messages.addAll(pickedFiles)
@@ -1136,6 +1222,14 @@ private fun createMessagesToSend(
   }
 
   return messages
+}
+
+internal fun <T> capMessagesToSend(items: List<T>, maxCount: Int): List<T> {
+  return if (items.size > maxCount) {
+    items.subList(fromIndex = 0, toIndex = maxCount)
+  } else {
+    items
+  }
 }
 
 @Composable

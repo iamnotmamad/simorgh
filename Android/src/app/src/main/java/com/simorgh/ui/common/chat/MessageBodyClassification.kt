@@ -66,7 +66,7 @@ fun MessageBodyClassification(
         )
         Box(
           modifier =
-            Modifier.fillMaxWidth(classification.score)
+            Modifier.fillMaxWidth(classificationScoreFraction(classification.score))
               .height(CLASSIFICATION_BAR_HEIGHT)
               .clip(CircleShape)
               .background(classification.color)
@@ -75,6 +75,11 @@ fun MessageBodyClassification(
       Spacer(modifier = Modifier.height(6.dp))
     }
   }
+}
+
+internal fun classificationScoreFraction(score: Float): Float {
+  if (score.isNaN()) return 0f
+  return score.coerceIn(0f, 1f)
 }
 
 // @Preview(showBackground = true)

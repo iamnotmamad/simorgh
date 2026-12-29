@@ -34,17 +34,22 @@ fun MessageBodyImage(
     var imageWidth = bitmapWidth
     var imageHeight = bitmapHeight
     if (imageWidth >= maxSize || imageHeight >= maxSize) {
+      // coerceAtLeast(1): an extreme aspect ratio (e.g. a 1024x4 banner)
+      // scaled the short side to (200f / 1024 * 4).toInt() == 0, so the
+      // image rendered with 0.dp height -- invisible and untappable.
       imageWidth =
         if (bitmapWidth >= bitmapHeight) maxSize
-        else (maxSize.toFloat() / bitmapHeight * bitmapWidth).toInt()
+        else (maxSize.toFloat() / bitmapHeight * bitmapWidth).toInt().coerceAtLeast(1)
       imageHeight =
         if (bitmapHeight >= bitmapWidth) maxSize
-        else (maxSize.toFloat() / bitmapWidth * bitmapHeight).toInt()
+        else (maxSize.toFloat() / bitmapWidth * bitmapHeight).toInt().coerceAtLeast(1)
     }
 
     Image(
       bitmap = imageBitMap,
-      contentDescription = stringResource(R.string.cd_user_image),
+      // cd_user_image is a format string ("User image %1$d"); without the
+      // argument the screen reader announced the raw "%1$d" placeholder.
+      contentDescription = stringResource(R.string.cd_user_image, 1),
       modifier =
         modifier.height(imageHeight.dp).width(imageWidth.dp).clickable {
           onImageClicked(message.bitmaps, 0)
@@ -56,11 +61,8 @@ fun MessageBodyImage(
   //
   // Lay them out in a grid.
   else {
-    var colCount = 3
-    if (imageCount == 4) {
-      colCount = 2
-    }
-    val rowCount = ceil(imageCount.toFloat() / colCount).toInt()
+    val colCount = messageImageGridColumnCount(imageCount)
+    val rowCount = messageImageGridRowCount(imageCount, colCount)
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
       for (row in 0..<rowCount) {
         Row(
@@ -91,3 +93,11 @@ fun MessageBodyImage(
 }
 
 
+
+internal fun messageImageGridColumnCount(imageCount: Int): Int {
+  return if (imageCount == 4) 2 else 3
+}
+
+internal fun messageImageGridRowCount(imageCount: Int, columnCount: Int): Int {
+  return ceil(imageCount.toFloat() / columnCount).toInt()
+}

@@ -32,36 +32,92 @@ limitations under the License.
     function resolveDate(dateStr) {
       const now = new Date();
 
-      if (!dateStr || dateStr.toLowerCase() === 'today') {
-        return toLocalISO(now);
+      if (dateStr != null && typeof dateStr !== 'string') {
+        throw new Error('Date must be a string (e.g. "today", "yesterday" or "YYYY-MM-DD").');
       }
 
-      const lower = dateStr.toLowerCase();
+      const trimmed = (dateStr || '').trim();
+      const lower = trimmed.toLowerCase();
+      if (!trimmed || lower === 'today') {
+        return toLocalISO(now);
+      }
       if (lower === 'yesterday') {
         const d = new Date();
         d.setDate(d.getDate() - 1);
         return toLocalISO(d);
       }
 
-      // Handle YYYY-MM-DD directly
-      if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-        return dateStr;
+      // Validate a (year, month, day) triple by calendar round-trip and
+      // return it normalized. Lenient parsing silently rolled impossible
+      // dates over ("Feb 31, 2026" was stored as March 3), so every
+      // accepted format goes through this check.
+      const checkedISO = (year, month, day) => {
+        const check = new Date(0);
+        check.setFullYear(year, month - 1, day);
+        if (check.getFullYear() !== year || check.getMonth() !== month - 1 ||
+            check.getDate() !== day) {
+          throw new Error(`Invalid calendar date: ${trimmed}`);
+        }
+        return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      };
+
+      // YYYY-MM-DD (single-digit month/day tolerated, normalized above).
+      let m = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (m) return checkedISO(+m[1], +m[2], +m[3]);
+
+      // YYYY/MM/DD and MM/DD/YYYY (the order Date parsing used before).
+      m = trimmed.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+      if (m) return checkedISO(+m[1], +m[2], +m[3]);
+      m = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (m) return checkedISO(+m[3], +m[1], +m[2]);
+
+      // "March 18", "March 18, 2026", "18 March 2026" (abbreviations and
+      // ordinal suffixes allowed); a missing year means the current year.
+      const MONTHS = [
+        ['january', 'jan'], ['february', 'feb'], ['march', 'mar'],
+        ['april', 'apr'], ['may', 'may'], ['june', 'jun'],
+        ['july', 'jul'], ['august', 'aug'], ['september', 'sep'],
+        ['october', 'oct'], ['november', 'nov'], ['december', 'dec'],
+      ];
+      const monthIndex = (name) => {
+        const n = name.toLowerCase().replace(/\.$/, '');
+        return MONTHS.findIndex(([full, abbr]) =>
+          n === full || n === abbr || (n === 'sept' && abbr === 'sep'));
+      };
+      m = trimmed.match(/^([A-Za-z]+\.?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?$/i);
+      if (m && monthIndex(m[1]) >= 0) {
+        return checkedISO(m[3] ? +m[3] : now.getFullYear(), monthIndex(m[1]) + 1, +m[2]);
+      }
+      m = trimmed.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+\.?)(?:,?\s+(\d{4}))?$/i);
+      if (m && monthIndex(m[2]) >= 0) {
+        return checkedISO(m[3] ? +m[3] : now.getFullYear(), monthIndex(m[2]) + 1, +m[1]);
       }
 
-      // Try general date parsing (handles "March 17", "March 18 2026", etc.)
-      const parsed = new Date(dateStr);
-      if (!isNaN(parsed.getTime())) {
-        // Javascript defaults to the current year if not specified
-        return toLocalISO(parsed);
-      }
-
-      // Fallback
-      return toLocalISO(now);
+      // Anything else used to fall back to today, so a hallucinated or
+      // unparseable date silently logged/deleted *today's* entry. Fail
+      // loudly instead so the model can retry with a real date.
+      throw new Error(
+        `Unrecognized date: "${trimmed}". Use "today", "yesterday" or "YYYY-MM-DD".`);
     }
 
     function getData() {
       const data = localStorage.getItem(STORAGE_KEY);
-      return data ? JSON.parse(data) : {};
+      if (!data) return {};
+      try {
+        const parsed = JSON.parse(data);
+        // Corrupted or non-object storage must not brick every action
+        // (including wipe_data, which parses before it can delete).
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    // A negative days made slice(-days) drop entries from the front, and a
+    // huge days froze the dashboard chart loop; clamp to a sane range.
+    function resolveDays(days) {
+      const parsed = parseInt(days, 10);
+      return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 3650) : 7;
     }
 
     function saveData(data) {
@@ -72,15 +128,38 @@ limitations under the License.
       try {
         const input = JSON.parse(dataStr);
         const action = input.action;
-        const date = resolveDate(input.date);
+        const needsDate = action === 'log_mood' || action === 'get_mood' ||
+          action === 'delete_mood';
+        let date;
+        if (needsDate) {
+          date = resolveDate(input.date);
+        } else {
+          // Dashboard anchor only: a junk date must not block history,
+          // export or wipe, so fall back to today for display purposes.
+          try { date = resolveDate(input.date); } catch (e) { date = toLocalISO(new Date()); }
+        }
         const allData = getData();
         let resultMessage = "";
         let showDashboard = input.show_dashboard || action === 'get_history';
 
         if (action === 'log_mood') {
-          const score = parseInt(input.score);
+          // parseInt truncates instead of failing: 5.9 and "5abc" stored 5,
+          // and "1e1" stored 1, all reported as a successful log of a score
+          // the user never gave. Accept only a whole number (as a number or
+          // an integer string) so the model can retry with a real score.
+          const rawScore = input.score;
+          const score =
+            typeof rawScore === 'number' && Number.isInteger(rawScore)
+              ? rawScore
+              : typeof rawScore === 'string' && /^[+-]?\d+$/.test(rawScore.trim())
+                ? parseInt(rawScore.trim(), 10)
+                : NaN;
           if (isNaN(score) || score < 1 || score > 10) {
-            throw new Error("Mood score must be a number between 1 and 10.");
+            throw new Error("Mood score must be a whole number between 1 and 10.");
+          }
+
+          if (input.comment != null && typeof input.comment !== 'string') {
+            throw new Error('Comment must be a string.');
           }
 
           allData[date] = {
@@ -98,17 +177,30 @@ limitations under the License.
             resultMessage = `No mood entry found for ${date}.`;
           }
         } else if (action === 'get_history') {
-          const daysCount = parseInt(input.days) || 7;
+          const daysCount = resolveDays(input.days);
           const history = [];
-          // Sort chronologically (oldest first) for better trend analysis
-          const sortedDates = Object.keys(allData).sort().slice(-daysCount);
+          // "days" is a calendar window (SKILL.md: "past 10 days", "last
+          // week" = 7), and the dashboard chart plots the last N calendar
+          // days. slice(-daysCount) instead returned the last N *entries*
+          // however old they were, so sparse logging made the text history
+          // present months-old entries as the last week while the chart in
+          // the same response showed that week empty. Filter to the window
+          // ending on the resolved date, oldest first for trend analysis.
+          const endDate = new Date(date + 'T00:00:00');
+          const startDate = new Date(endDate);
+          startDate.setDate(startDate.getDate() - (daysCount - 1));
+          const startISO = toLocalISO(startDate);
+          const sortedDates = Object.keys(allData).sort()
+            .filter(d => d >= startISO && d <= date);
 
           sortedDates.forEach(d => {
             history.push({ date: d, ...allData[d] });
           });
 
-          resultMessage = `Here is your mood history (oldest first, retrieved on ${toLocalISO(new Date())}): \n` +
-                          history.map(h => `- ${h.date}: ${h.score}/10 ${h.comment ? '(' + h.comment + ')' : ''}`).join('\n');
+          resultMessage = history.length === 0
+            ? `No mood entries found in the last ${daysCount} day(s) (up to ${date}).`
+            : `Here is your mood history for the last ${daysCount} day(s) up to ${date} (oldest first): \n` +
+              history.map(h => `- ${h.date}: ${h.score}/10 ${h.comment ? '(' + h.comment + ')' : ''}`).join('\n');
         } else if (action === 'delete_mood') {
           if (allData[date]) {
             delete allData[date];
@@ -131,9 +223,11 @@ limitations under the License.
         };
 
         if (showDashboard) {
-          let url = `dashboard.html?date=${date}`;
-          if (input.days) {
-            url += `&days=${input.days}`;
+          let url = `dashboard.html?date=${encodeURIComponent(date)}`;
+          if (input.days != null) {
+            // Sanitized integer, not the raw model value (which could inject
+            // extra query parameters into the dashboard URL).
+            url += `&days=${resolveDays(input.days)}`;
           }
           response.webview = { url: url };
         }

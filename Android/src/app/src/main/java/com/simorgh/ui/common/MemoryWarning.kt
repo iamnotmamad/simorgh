@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.simorgh.R
 import com.simorgh.data.Model
 import kotlin.math.abs
+import kotlin.math.ceil
 
 private const val TAG = "AGMemoryWarning"
 private const val BYTES_IN_GB = 1024f * 1024 * 1024
@@ -71,6 +72,31 @@ fun MemoryWarningAlert(onProceeded: () -> Unit, onDismissed: () -> Unit) {
   )
 }
 
+/**
+ * Marketed RAM tier of the device in GB (4, 6, 8, 12, ...).
+ *
+ * MemoryInfo.totalMem excludes kernel/GPU carve-outs, so an 8 GB phone
+ * reports roughly 7.3-7.6 GiB and a 6 GB phone about 5.5 GiB. Comparing
+ * that raw value against minDeviceMemoryInGb (a marketed tier from the
+ * allowlist) flagged every model whose requirement equals the device's
+ * tier as low-memory and filtered it out of onboarding/home suggestions.
+ * advertisedMem (API 34+) is closer but can still be a decimal-GB value,
+ * so normalize both up to the next whole tier, with a small tolerance for
+ * devices that report slightly above the tier.
+ */
+fun deviceMemoryInGb(memoryInfo: ActivityManager.MemoryInfo): Float {
+  var rawBytes = memoryInfo.totalMem
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+    rawBytes = maxOf(rawBytes, memoryInfo.advertisedMem)
+  }
+  return deviceMemoryInGb(rawBytes)
+}
+
+internal fun deviceMemoryInGb(rawBytes: Long): Float {
+  val rawGb = rawBytes / BYTES_IN_GB
+  return ceil(rawGb - 0.1f).coerceAtLeast(rawGb)
+}
+
 /** Checks if the device's memory is lower than the required minimum for the given model. */
 fun isMemoryLow(context: Context, model: Model): Boolean {
   val activityManager =
@@ -84,11 +110,7 @@ fun isMemoryLow(context: Context, model: Model): Boolean {
   // 1. Check Total/Advertised RAM
   val minDeviceMemoryInGb = model.minDeviceMemoryInGb
   if (minDeviceMemoryInGb != null) {
-    var deviceMemInGb = memoryInfo.totalMem / BYTES_IN_GB
-    // API 34+ uses advertisedMem instead of totalMem for better accuracy.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      deviceMemInGb = memoryInfo.advertisedMem / BYTES_IN_GB
-    }
+    val deviceMemInGb = deviceMemoryInGb(memoryInfo)
     Log.d(TAG, "Total/Advertised RAM (GB): $deviceMemInGb, Required: $minDeviceMemoryInGb")
     if (deviceMemInGb < minDeviceMemoryInGb) return true
   }
@@ -115,10 +137,7 @@ fun isBestMemoryFit(context: Context, model: Model): Boolean {
 
   val minDeviceMemoryInGb = model.minDeviceMemoryInGb
   if (minDeviceMemoryInGb != null) {
-    var deviceMemInGb = (memoryInfo.totalMem / BYTES_IN_GB).toInt()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      deviceMemInGb = (memoryInfo.advertisedMem / BYTES_IN_GB).toInt()
-    }
+    val deviceMemInGb = deviceMemoryInGb(memoryInfo).toInt()
     if (deviceMemInGb == minDeviceMemoryInGb) return true
   }
 

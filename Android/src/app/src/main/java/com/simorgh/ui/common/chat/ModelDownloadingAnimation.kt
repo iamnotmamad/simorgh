@@ -40,7 +40,10 @@ fun ModelDownloadingAnimation(
   modelManagerViewModel: ModelManagerViewModel,
 ) {
   val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
-  val downloadStatus by remember {
+  // Key on the model name: remember{} with no key captured the first model,
+  // so switching to another model that is also downloading kept showing the
+  // previous model's progress/error under the new model.
+  val downloadStatus by remember(model.name) {
     derivedStateOf { modelManagerUiState.modelDownloadStatus[model.name] }
   }
   val inProgress = downloadStatus?.status == ModelDownloadStatusType.IN_PROGRESS

@@ -135,7 +135,8 @@ fun TranslateScreen(
         label = stringResource(R.string.translate_output_language_label),
         selectedLanguage = uiState.outputLanguage,
         onLanguageSelected = { viewModel.setOutputLanguage(it) },
-        placeholder = stringResource(R.string.translate_select_output_language)
+        placeholder = stringResource(R.string.translate_select_output_language),
+        allowAuto = false
       )
 
       Box(
@@ -181,6 +182,15 @@ fun TranslateScreen(
         }
       }
 
+      if (uiState.error.isNotEmpty()) {
+        Text(
+          text = uiState.error,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.padding(top = 16.dp)
+        )
+      }
+
       Spacer(modifier = Modifier.height(24.dp))
 
       // Translate Button
@@ -219,7 +229,8 @@ fun LanguageSelectorRow(
   label: String,
   selectedLanguage: String,
   onLanguageSelected: (String) -> Unit,
-  placeholder: String
+  placeholder: String,
+  allowAuto: Boolean = true
 ) {
   var expanded by remember { mutableStateOf(false) }
   
@@ -238,7 +249,7 @@ fun LanguageSelectorRow(
     stringResource(R.string.lang_italian) to "Italian",
     stringResource(R.string.lang_korean) to "Korean",
     stringResource(R.string.lang_turkish) to "Turkish"
-  )
+  ).filter { allowAuto || it.second != "Auto" }
 
   val currentDisplayLanguage = languages.find { it.second == selectedLanguage }?.first ?: selectedLanguage
 

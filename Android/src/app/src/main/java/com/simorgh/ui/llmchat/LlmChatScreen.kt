@@ -62,6 +62,7 @@ fun LlmChatScreen(
   taskId: String = BuiltInTaskId.LLM_CHAT,
   onFirstToken: (Model) -> Unit = {},
   onGenerateResponseDone: (Model) -> Unit = {},
+  onGenerateResponseStart: (Model) -> Unit = {},
   onSkillClicked: () -> Unit = {},
   onMcpClicked: () -> Unit = {},
   onResetSessionClickedOverride: ((Task, Model, List<ChatMessage>, Boolean, () -> Unit) -> Unit)? =
@@ -91,6 +92,7 @@ fun LlmChatScreen(
     onMcpClicked = onMcpClicked,
     onFirstToken = onFirstToken,
     onGenerateResponseDone = onGenerateResponseDone,
+    onGenerateResponseStart = onGenerateResponseStart,
     onResetSessionClickedOverride = onResetSessionClickedOverride,
     composableBelowMessageList = composableBelowMessageList,
     allowEditingSystemPrompt = allowEditingSystemPrompt,
@@ -168,6 +170,7 @@ fun ChatViewWrapper(
   onMcpClicked: () -> Unit = {},
   onFirstToken: (Model) -> Unit = {},
   onGenerateResponseDone: (Model) -> Unit = {},
+  onGenerateResponseStart: (Model) -> Unit = {},
   onResetSessionClickedOverride: ((Task, Model, List<ChatMessage>, Boolean, () -> Unit) -> Unit)? =
     null,
   composableBelowMessageList: @Composable (Model) -> Unit = {},
@@ -218,25 +221,56 @@ fun ChatViewWrapper(
             // Logic for all file types
             if (message.mimeType.startsWith("image/")) {
               try {
-                decodeSampledBitmapFromUri(context, message.uri, 1024, 1024)?.let { 
-                  images.add(it)
+                val bitmap = decodeSampledBitmapFromUri(context, message.uri, 1024, 1024)
+                if (bitmap != null) {
+                  images.add(bitmap)
+                } else {
+                  // A null decode (revoked grant, corrupt image) used to be
+                  // silent: the attachment vanished, and a file-only message
+                  // produced no generation and no explanation at all.
+                  scope.launch(Dispatchers.Main) {
+                    viewModel.addMessage(model, ChatMessageWarning("خواندن فایل ${message.fileName} ممکن نشد."))
+                  }
                 }
               } catch (e: Exception) {
                 Log.e(TAG, "Failed to decode image file", e)
+                scope.launch(Dispatchers.Main) {
+                  viewModel.addMessage(model, ChatMessageWarning("خواندن فایل ${message.fileName} ممکن نشد."))
+                }
               }
             } else {
               // Try to treat as text
               try {
-                context.contentResolver.openInputStream(message.uri)?.use { inputStream ->
-                  val fileText = inputStream.bufferedReader().use { it.readText() }
-                  
+                val inputStream = context.contentResolver.openInputStream(message.uri)
+                if (inputStream == null) {
+                  // Same silent-vanish case as above: openInputStream returns
+                  // null when the provider/grant is gone.
+                  scope.launch(Dispatchers.Main) {
+                    viewModel.addMessage(model, ChatMessageWarning("خواندن فایل ${message.fileName} ممکن نشد."))
+                  }
+                }
+                inputStream?.use { inputStream ->
+                  // Read at most the limit (+1 char to detect overflow). Reading the
+                  // whole file first and checking the size afterwards let a huge
+                  // attachment exhaust memory before the limit ever applied.
+                  val fileText = readTextUpTo(inputStream, MAX_FILE_TEXT_CHARS)
+
                   // Check if it's likely a binary file or too large
-                  val isBinary = fileText.any { it == '\u0000' }
-                  val isTooLarge = fileText.length > 500_000 // 500KB limit
-                  
-                  if (!isBinary && !isTooLarge) {
-                    message.cachedContent = fileText
+                  val isBinary = fileText?.any { it == '\u0000' } == true
+                  val isTooLarge = fileText == null
+                  // An empty (or whitespace-only) text file used to fall into
+                  // the success branch: only the "file content:" header was
+                  // added to the prompt, with no warning, and a file-only
+                  // message still started a generation on that header alone.
+                  val isEmpty = fileText?.isBlank() == true
+
+                  if (!isBinary && !isTooLarge && !isEmpty) {
+                    message.cachedContent = fileText!!
                     text += (if (text.isNotEmpty()) "\n" else "") + "محتوای فایل " + message.fileName + ":\n" + fileText
+                  } else if (isEmpty) {
+                    scope.launch(Dispatchers.Main) {
+                      viewModel.addMessage(model, ChatMessageWarning("فایل ${message.fileName} خالی است."))
+                    }
                   } else if (isTooLarge) {
                     scope.launch(Dispatchers.Main) {
                       viewModel.addMessage(model, ChatMessageWarning("فایل ${message.fileName} برای پردازش مستقیم بسیار بزرگ است."))
@@ -249,6 +283,9 @@ fun ChatViewWrapper(
                 }
               } catch (e: Exception) {
                 Log.e(TAG, "Failed to read file", e)
+                scope.launch(Dispatchers.Main) {
+                  viewModel.addMessage(model, ChatMessageWarning("خواندن فایل ${message.fileName} ممکن نشد."))
+                }
               }
             }
           }
@@ -265,6 +302,7 @@ fun ChatViewWrapper(
           images = images,
           audioMessages = audioMessages,
           onFirstToken = onFirstToken,
+          onStart = { onGenerateResponseStart(model) },
           onDone = { onGenerateResponseDone(model) },
           onError = { errorMessage ->
             viewModel.handleError(
@@ -379,4 +417,61 @@ private fun convertToLitertMessage(chatMessage: ChatMessage): Message? {
   return null
 }
 
+private const val MAX_FILE_TEXT_CHARS = 500_000
 
+/**
+ * Reads up to [maxChars] chars from [inputStream]. Returns null as soon as the input
+ * turns out to be longer than [maxChars], without consuming the rest of it.
+ */
+internal fun readTextUpTo(inputStream: java.io.InputStream, maxChars: Int): String? {
+  // Sniff a byte-order mark before decoding. The picker only offers
+  // text/plain, but a .txt saved by Windows Notepad as "Unicode" is
+  // UTF-16LE with a BOM: decoded as UTF-8 it is full of NUL bytes, so the
+  // binary check rejected a perfectly good text file as unsupported, and a
+  // UTF-8 BOM leaked into the prompt as a stray U+FEFF. No BOM still means
+  // UTF-8, exactly as before.
+  val pushback = java.io.PushbackInputStream(inputStream, 3)
+  val header = ByteArray(3)
+  var headerLength = 0
+  while (headerLength < header.size) {
+    val read = pushback.read(header, headerLength, header.size - headerLength)
+    if (read < 0) break
+    headerLength += read
+  }
+  val (charset, bomLength) =
+    when {
+      headerLength >= 2 && header[0] == 0xFF.toByte() && header[1] == 0xFE.toByte() ->
+        Charsets.UTF_16LE to 2
+      headerLength >= 2 && header[0] == 0xFE.toByte() && header[1] == 0xFF.toByte() ->
+        Charsets.UTF_16BE to 2
+      headerLength >= 3 &&
+        header[0] == 0xEF.toByte() &&
+        header[1] == 0xBB.toByte() &&
+        header[2] == 0xBF.toByte() -> Charsets.UTF_8 to 3
+      else -> Charsets.UTF_8 to 0
+    }
+  if (headerLength > bomLength) {
+    pushback.unread(header, bomLength, headerLength - bomLength)
+  }
+  val reader = java.io.InputStreamReader(pushback, charset).buffered()
+  return readTextUpTo(reader, maxChars)
+}
+
+internal fun readTextUpTo(reader: java.io.Reader, maxChars: Int): String? {
+  val buffer = CharArray(8192)
+  val builder = StringBuilder()
+  while (true) {
+    val remaining = maxChars + 1 - builder.length
+    if (remaining <= 0) {
+      return null
+    }
+    val read = reader.read(buffer, 0, minOf(buffer.size, remaining))
+    if (read < 0) {
+      return builder.toString()
+    }
+    builder.append(buffer, 0, read)
+    if (builder.length > maxChars) {
+      return null
+    }
+  }
+}

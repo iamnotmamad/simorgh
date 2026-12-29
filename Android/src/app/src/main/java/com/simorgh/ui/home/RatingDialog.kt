@@ -47,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.simorgh.R
 import com.simorgh.ui.common.getCartoonOutlineColor
 import kotlinx.coroutines.delay
@@ -261,30 +263,80 @@ private fun StarIcon(fillProgress: Float, modifier: Modifier = Modifier) {
 fun AutoRatingPrompt(context: Context) {
     val prefs = remember { context.getSharedPreferences("simorgh_rating_prefs", Context.MODE_PRIVATE) }
     var showRatingDialog by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(Unit) {
         val neverShow = prefs.getBoolean("never_show_rating", false)
         if (neverShow) return@LaunchedEffect
 
-        val lastPromptTime = prefs.getLong("last_rating_prompt_time", 0L)
+        var lastPromptTime = prefs.getLong("last_rating_prompt_time", 0L)
         var activeMillis = prefs.getLong("active_usage_millis", 0L)
 
         val dayMillis = 24 * 60 * 60 * 1000L
         val tenMinutesMillis = 10 * 60 * 1000L
 
+        // Tick every 30 s, not every second: the old loop wrote
+        // SharedPreferences once per second for as long as the app stayed
+        // open -- including the whole day-long cooldown after the usage
+        // threshold was already met, when nothing could change. That is
+        // constant disk churn and battery drain for a rating prompt.
+        // Losing up to one tick of usage time if the process dies is fine.
+        val tickMillis = 30_000L
         while (true) {
-            delay(1000L)
             if (prefs.getBoolean("never_show_rating", false)) break
 
-            activeMillis += 1000L
-            prefs.edit().putLong("active_usage_millis", activeMillis).apply()
-
             val now = System.currentTimeMillis()
-            val timeSinceLastPrompt = now - lastPromptTime
-
-            if (activeMillis >= tenMinutesMillis && (lastPromptTime == 0L || timeSinceLastPrompt >= dayMillis)) {
+            // A lastPromptTime in the future (clock moved backwards) made
+            // timeSinceLastPrompt negative and suppressed the prompt until
+            // the clock caught up; treat it as cooldown already elapsed.
+            val cooldownElapsed =
+                lastPromptTime == 0L || now < lastPromptTime || now - lastPromptTime >= dayMillis
+            if (
+                activeMillis >= tenMinutesMillis &&
+                    cooldownElapsed &&
+                    lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) {
                 showRatingDialog = true
-                break
+                // Do not break: this composable sits at the app root and is
+                // never recreated, so breaking meant "maybe later" was never
+                // asked again for the whole process lifetime, however long
+                // the app stayed open. Wait for the dialog to be answered,
+                // then re-read what its callbacks persisted and keep going.
+                while (showRatingDialog) {
+                    delay(1000)
+                }
+                if (prefs.getBoolean("never_show_rating", false)) break
+                lastPromptTime = prefs.getLong("last_rating_prompt_time", 0L)
+                activeMillis = prefs.getLong("active_usage_millis", 0L)
+                continue
+            }
+
+            val waitMillis =
+                if (activeMillis < tenMinutesMillis) {
+                    minOf(tickMillis, tenMinutesMillis - activeMillis)
+                } else if (cooldownElapsed) {
+                    // Threshold and cooldown both met but the app is in the
+                    // background; re-check on the normal tick, not every
+                    // second, and show the prompt once it is foregrounded.
+                    tickMillis
+                } else {
+                    minOf(tickMillis, (lastPromptTime + dayMillis - now).coerceAtLeast(1000L))
+                }
+            delay(waitMillis)
+            if (prefs.getBoolean("never_show_rating", false)) break
+
+            // Only foreground time is active usage: the composition (and
+            // this delay) stays alive while the app is backgrounded, so
+            // counting every tick credited hours in the background towards
+            // the ten minutes and the prompt fired on return. And once the
+            // threshold is met, stop counting/writing while the cooldown
+            // runs out instead of churning SharedPreferences every tick.
+            if (
+                activeMillis < tenMinutesMillis &&
+                    lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) {
+                activeMillis += waitMillis
+                prefs.edit().putLong("active_usage_millis", activeMillis).apply()
             }
         }
     }
@@ -328,7 +380,7 @@ fun openSpecificStore(context: Context, storeType: String) {
                 context.startActivity(bazarIntent)
             } catch (_: Exception) {
                 val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://cafebazaar.ir/app/$packageName"))
-                context.startActivity(browserIntent)
+                runCatching { context.startActivity(browserIntent) }
             }
         }
         "myket" -> {
@@ -338,7 +390,7 @@ fun openSpecificStore(context: Context, storeType: String) {
                 context.startActivity(myketIntent)
             } catch (_: Exception) {
                 val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://myket.ir/app/$packageName"))
-                context.startActivity(browserIntent)
+                runCatching { context.startActivity(browserIntent) }
             }
         }
         else -> {
@@ -348,7 +400,7 @@ fun openSpecificStore(context: Context, storeType: String) {
                 context.startActivity(playIntent)
             } catch (_: Exception) {
                 val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$packageName"))
-                context.startActivity(browserIntent)
+                runCatching { context.startActivity(browserIntent) }
             }
         }
     }

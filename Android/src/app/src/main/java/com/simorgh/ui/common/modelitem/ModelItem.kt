@@ -430,6 +430,11 @@ fun ModelItemActionMenu(
       )
     }
     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+      // Metadata edits are only persisted for imported models (the catalog
+      // entry is rebuilt from the allowlist on every launch), so offering
+      // Edit for a catalog model showed a save that silently reverted on
+      // restart -- and its in-memory copy diverged from the selected model.
+      if (model.imported) {
       DropdownMenuItem(
         text = {
           Row(
@@ -445,6 +450,7 @@ fun ModelItemActionMenu(
           showEditDialog = true
         },
       )
+      }
       if (showBenchmarkButton) {
         DropdownMenuItem(
           text = {
@@ -616,12 +622,13 @@ fun ModelItemActionMenu(
 fun calculateDownloadProgress(downloadStatus: ModelDownloadStatus?): Float {
   val receivedBytes = downloadStatus?.receivedBytes ?: 0L
   val totalBytes = downloadStatus?.totalBytes ?: 0L
-  if (totalBytes == 0L) return 0f
-  return receivedBytes.toFloat() / totalBytes.toFloat()
+  if (totalBytes <= 0L) return 0f
+  // Catalog sizes can be smaller than the real file; never show >100%.
+  return (receivedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
 }
 
 fun getPastelColorForTag(tag: String): Pair<Color, Color> {
-  val hash = kotlin.math.abs(tag.hashCode())
+  val hash = kotlin.math.abs(tag.hashCode().toLong())
   val hue = (hash % 360).toFloat()
   val backgroundColor = Color.hsl(hue = hue, saturation = 0.55f, lightness = 0.88f)
   val textColor = Color.hsl(hue = hue, saturation = 0.75f, lightness = 0.22f)

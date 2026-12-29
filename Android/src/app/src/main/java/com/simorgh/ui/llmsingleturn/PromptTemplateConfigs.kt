@@ -23,6 +23,19 @@ fun getStringInLocale(context: Context, @StringRes resId: Int, locale: Locale, v
   return localizedContext.getString(resId, *args)
 }
 
+/**
+ * Reads a single-select editor value, falling back to the editor default.
+ * The values map is filled from a LaunchedEffect, so it can legitimately
+ * lack the entry on the first composition after recreation or a template
+ * switch; the old `as String` cast crashed on that instead of using the
+ * default the editor itself shows.
+ */
+internal fun promptEditorStringValue(
+  values: Map<String, Any>,
+  label: String,
+  default: String,
+): String = (values[label] as? String)?.takeIf { it.isNotBlank() } ?: default
+
 enum class RewriteToneType(val label: String, @StringRes val labelRes: Int) {
   FORMAL(label = "Formal", labelRes = R.string.prompt_lab_tone_formal),
   CASUAL(label = "Casual", labelRes = R.string.prompt_lab_tone_casual),
@@ -132,15 +145,20 @@ enum class PromptTemplateType(
           )
       ),
     genFullPrompt = { userInput, inputEditorValues, context, modelEnglishOnly ->
-      val tone = inputEditorValues[InputEditorLabel.TONE.label] as String
+      val tone =
+        promptEditorStringValue(
+          inputEditorValues,
+          InputEditorLabel.TONE.label,
+          RewriteToneType.FORMAL.label,
+        )
 
       val toneResId = RewriteToneType.entries.find { it.label == tone }?.labelRes
       val toneText = if (modelEnglishOnly) tone else toneResId?.let { context.getString(it) } ?: tone
 
       val instruction = if (modelEnglishOnly) {
-        getStringInLocale(context, R.string.prompt_lab_instruction_rewrite, Locale.ENGLISH, toneText.lowercase())
+        getStringInLocale(context, R.string.prompt_lab_instruction_rewrite, Locale.ENGLISH, toneText.lowercase(Locale.ROOT))
       } else {
-        context.getString(R.string.prompt_lab_instruction_rewrite, toneText.lowercase())
+        context.getString(R.string.prompt_lab_instruction_rewrite, toneText.lowercase(Locale.ROOT))
       }
       
       buildAnnotatedString {
@@ -176,15 +194,20 @@ enum class PromptTemplateType(
           )
       ),
     genFullPrompt = { userInput, inputEditorValues, context, modelEnglishOnly ->
-      val style = inputEditorValues[InputEditorLabel.STYLE.label] as String
+      val style =
+        promptEditorStringValue(
+          inputEditorValues,
+          InputEditorLabel.STYLE.label,
+          SummarizationType.KEY_BULLET_POINT.label,
+        )
 
       val styleResId = SummarizationType.entries.find { it.label == style }?.labelRes
       val styleText = if (modelEnglishOnly) style else styleResId?.let { context.getString(it) } ?: style
 
       val instruction = if (modelEnglishOnly) {
-        getStringInLocale(context, R.string.prompt_lab_instruction_summarize, Locale.ENGLISH, styleText.lowercase())
+        getStringInLocale(context, R.string.prompt_lab_instruction_summarize, Locale.ENGLISH, styleText.lowercase(Locale.ROOT))
       } else {
-        context.getString(R.string.prompt_lab_instruction_summarize, styleText.lowercase())
+        context.getString(R.string.prompt_lab_instruction_summarize, styleText.lowercase(Locale.ROOT))
       }
       
       buildAnnotatedString {
@@ -216,7 +239,12 @@ enum class PromptTemplateType(
           )
       ),
     genFullPrompt = { userInput, inputEditorValues, context, modelEnglishOnly ->
-      val language = inputEditorValues[InputEditorLabel.LANGUAGE.label] as String
+      val language =
+        promptEditorStringValue(
+          inputEditorValues,
+          InputEditorLabel.LANGUAGE.label,
+          LanguageType.JAVASCRIPT.label,
+        )
 
       val instruction = if (modelEnglishOnly) {
         getStringInLocale(context, R.string.prompt_lab_instruction_code_snippet, Locale.ENGLISH, language)

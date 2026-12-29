@@ -42,10 +42,7 @@ fun MessageBodyImageWithHistory(
 
     val bitmapWidth = curImage.width
     val bitmapHeight = curImage.height
-    val imageWidth =
-      if (bitmapWidth >= bitmapHeight) 200 else (200f / bitmapHeight * bitmapWidth).toInt()
-    val imageHeight =
-      if (bitmapHeight >= bitmapWidth) 200 else (200f / bitmapWidth * bitmapHeight).toInt()
+    val (imageWidth, imageHeight) = imageHistoryDisplaySize(bitmapWidth, bitmapHeight)
 
     var value by remember { mutableFloatStateOf(0f) }
     var savedIndex by remember { mutableIntStateOf(0) }
@@ -61,12 +58,8 @@ fun MessageBodyImageWithHistory(
             }
           ) { _, dragAmount ->
             value += (dragAmount / 20f) // Adjust sensitivity here
-            imageHistoryCurIndex.intValue = (savedIndex + value).toInt()
-            if (imageHistoryCurIndex.intValue < 0) {
-              imageHistoryCurIndex.intValue = 0
-            } else if (imageHistoryCurIndex.intValue > message.bitmaps.size - 1) {
-              imageHistoryCurIndex.intValue = message.bitmaps.size - 1
-            }
+            imageHistoryCurIndex.intValue =
+              imageHistoryDragIndex(savedIndex, value, message.bitmaps.size)
           }
         },
       contentScale = ContentScale.Fit,
@@ -75,3 +68,24 @@ fun MessageBodyImageWithHistory(
 }
 
 
+
+internal fun imageHistoryDisplaySize(bitmapWidth: Int, bitmapHeight: Int): Pair<Int, Int> {
+  val imageWidth =
+    if (bitmapWidth >= bitmapHeight) {
+      200
+    } else {
+      (200f / bitmapHeight * bitmapWidth).toInt().coerceAtLeast(1)
+    }
+  val imageHeight =
+    if (bitmapHeight >= bitmapWidth) {
+      200
+    } else {
+      (200f / bitmapWidth * bitmapHeight).toInt().coerceAtLeast(1)
+    }
+  return imageWidth to imageHeight
+}
+
+internal fun imageHistoryDragIndex(savedIndex: Int, dragValue: Float, itemCount: Int): Int {
+  if (itemCount <= 0) return 0
+  return (savedIndex + dragValue).toInt().coerceIn(0, itemCount - 1)
+}

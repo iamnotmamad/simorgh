@@ -16,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,9 +39,15 @@ fun MessageBodyThinking(
 ) {
   var isExpanded by remember { mutableStateOf(false) }
 
-  // Auto-expand while thinking is in progress
-  if (inProgress) {
-    isExpanded = true
+  // Auto-expand when thinking starts. Writing isExpanded during
+  // composition (the old code) re-expanded on every recomposition, so
+  // tapping the header to collapse a long thinking trace while it was
+  // still streaming did nothing. Keying the effect on inProgress expands
+  // once per run and then leaves the toggle to the user.
+  LaunchedEffect(inProgress) {
+    if (inProgress) {
+      isExpanded = true
+    }
   }
 
   Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -56,7 +63,7 @@ fun MessageBodyThinking(
       )
       Icon(
         imageVector = if (isExpanded) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown,
-        contentDescription = if (isExpanded) "Hide thinking" else "Show thinking",
+        contentDescription = thinkingToggleContentDescription(isExpanded),
       )
     }
 
@@ -89,6 +96,10 @@ fun MessageBodyThinking(
       }
     }
   }
+}
+
+internal fun thinkingToggleContentDescription(isExpanded: Boolean): String {
+  return if (isExpanded) "Hide thinking" else "Show thinking"
 }
 
 

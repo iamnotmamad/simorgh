@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.simorgh.ui.common.openUriSafely
 import com.simorgh.R
 import com.simorgh.ui.theme.customColors
 
@@ -89,7 +90,7 @@ fun PromoBannerGm4(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
       ) {
         TextButton(onClick = onDismiss, contentPadding = BUTTON_PADDING) { Text("Dismiss") }
         Button(
-          onClick = { uriHandler.openUri("https://simorgh.app") },
+          onClick = { uriHandler.openUriSafely("https://simorgh.app") },
           modifier = Modifier.padding(start = 8.dp).height(32.dp),
           contentPadding = BUTTON_PADDING,
         ) {

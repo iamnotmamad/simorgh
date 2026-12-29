@@ -30,6 +30,7 @@ import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ToolProvider
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.CoroutineScope
 
@@ -54,19 +55,37 @@ object LlmChatModelHelper : LlmModelHelper {
     enableConversationConstrainedDecoding: Boolean,
     coroutineScope: CoroutineScope?,
   ) {
-    // Prepare options.
+    // Re-initializing without cleanup used to overwrite model.instance and
+    // leak the previous native engine + conversation for the process life.
+    if (model.instance != null) {
+      cleanUp(model) {}
+    }
+
+    // Prepare options. Clamp to sane ranges: imported-model configs and
+    // sliders can produce 0/negative/NaN values that make the native engine
+    // fail with a cryptic error (or worse) instead of running.
     val maxTokens =
-      model.getIntConfigValue(key = ConfigKeys.MAX_TOKENS, defaultValue = DEFAULT_MAX_TOKEN)
-    val topK = model.getIntConfigValue(key = ConfigKeys.TOPK, defaultValue = DEFAULT_TOPK)
-    val topP = model.getFloatConfigValue(key = ConfigKeys.TOPP, defaultValue = DEFAULT_TOPP)
+      model
+        .getIntConfigValue(key = ConfigKeys.MAX_TOKENS, defaultValue = DEFAULT_MAX_TOKEN)
+        .coerceAtLeast(1)
+    val topK =
+      model.getIntConfigValue(key = ConfigKeys.TOPK, defaultValue = DEFAULT_TOPK).coerceAtLeast(1)
+    val topP =
+      model
+        .getFloatConfigValue(key = ConfigKeys.TOPP, defaultValue = DEFAULT_TOPP)
+        .let { if (it.isNaN()) DEFAULT_TOPP else it.coerceIn(0.01f, 1.0f) }
     val temperature =
-      model.getFloatConfigValue(key = ConfigKeys.TEMPERATURE, defaultValue = DEFAULT_TEMPERATURE)
+      model
+        .getFloatConfigValue(key = ConfigKeys.TEMPERATURE, defaultValue = DEFAULT_TEMPERATURE)
+        .let { if (it.isNaN()) DEFAULT_TEMPERATURE else it.coerceIn(0.0f, 2.0f) }
     val accelerator =
       model.getStringConfigValue(key = ConfigKeys.ACCELERATOR, defaultValue = Accelerator.GPU.label)
     val visionAccelerator =
       model.getStringConfigValue(
         key = ConfigKeys.VISION_ACCELERATOR,
-        defaultValue = DEFAULT_VISION_ACCELERATOR.label,
+        // The allowlist's per-model vision accelerator was never consumed;
+        // every model was forced onto the GPU vision backend.
+        defaultValue = model.visionAccelerator.label,
       )
     val visionBackend =
       when (visionAccelerator) {
@@ -100,6 +119,14 @@ object LlmChatModelHelper : LlmModelHelper {
     }
 
     val modelPath = model.getPath(context = context)
+    val modelFile = File(modelPath)
+    if (!modelFile.exists() || (modelFile.isFile && modelFile.length() == 0L)) {
+      // Corrupt/partial download or deleted import: fail with a clear
+      // message instead of a native crash inside Engine.initialize().
+      Log.e(TAG, "Model file missing or empty: $modelPath")
+      onDone("Model file is missing or corrupted. Please download it again.")
+      return
+    }
     val engineConfig =
       EngineConfig(
         modelPath = modelPath,
@@ -125,6 +152,12 @@ object LlmChatModelHelper : LlmModelHelper {
       Log.w(TAG, "Failed to check model capabilities: ${e.message}")
     }
     // Create an instance of LiteRT LM engine and conversation.
+    // Set as soon as the engine exists and cleared once the instance owns
+    // it: initialize() or ConversationConfig construction failing used to
+    // leak the native engine (only createConversation was guarded), so
+    // every retry with a corrupt model or a GPU/OOM init failure piled up
+    // another unclosed engine.
+    var engineToCloseOnFailure: Engine? = null
     try {
       var speculativeDecoding = false
       // Check if the model support speculative decoding for the given task type and if the
@@ -154,6 +187,7 @@ object LlmChatModelHelper : LlmModelHelper {
       Log.d(TAG, "Speculative decoding enabled: $speculativeDecoding")
       
       val engine = Engine(engineConfig)
+      engineToCloseOnFailure = engine
       engine.initialize()
       try {
           ExperimentalFlags.enableSpeculativeDecoding = false
@@ -195,10 +229,23 @@ object LlmChatModelHelper : LlmModelHelper {
           // Ignore
       }
       model.instance = LlmModelInstance(engine = engine, conversation = conversation)
+      engineToCloseOnFailure = null
     } catch (e: Throwable) {
+      try {
+        engineToCloseOnFailure?.close()
+      } catch (_: Throwable) {}
       Log.e(TAG, "Fatal error during model initialization", e)
       onDone(cleanUpMediapipeTaskErrorMessage(e.message ?: "Unknown fatal error"))
       return
+    } finally {
+      // These are process-global flags. Leaving them set after a failed
+      // init silently changed decoding for the next model/task.
+      try {
+        ExperimentalFlags.enableSpeculativeDecoding = false
+      } catch (_: Throwable) {}
+      try {
+        ExperimentalFlags.enableConversationConstrainedDecoding = false
+      } catch (_: Throwable) {}
     }
     onDone("")
   }
@@ -217,13 +264,21 @@ object LlmChatModelHelper : LlmModelHelper {
       Log.d(TAG, "Resetting conversation for model '${model.name}'")
 
       val instance = model.instance as LlmModelInstance? ?: return
-      instance.conversation.close()
+      val oldConversation = instance.conversation
 
       val engine = instance.engine
-      val topK = model.getIntConfigValue(key = ConfigKeys.TOPK, defaultValue = DEFAULT_TOPK)
-      val topP = model.getFloatConfigValue(key = ConfigKeys.TOPP, defaultValue = DEFAULT_TOPP)
+      val topK =
+        model
+          .getIntConfigValue(key = ConfigKeys.TOPK, defaultValue = DEFAULT_TOPK)
+          .coerceAtLeast(1)
+      val topP =
+        model
+          .getFloatConfigValue(key = ConfigKeys.TOPP, defaultValue = DEFAULT_TOPP)
+          .let { if (it.isNaN()) DEFAULT_TOPP else it.coerceIn(0.01f, 1.0f) }
       val temperature =
-        model.getFloatConfigValue(key = ConfigKeys.TEMPERATURE, defaultValue = DEFAULT_TEMPERATURE)
+        model
+          .getFloatConfigValue(key = ConfigKeys.TEMPERATURE, defaultValue = DEFAULT_TEMPERATURE)
+          .let { if (it.isNaN()) DEFAULT_TEMPERATURE else it.coerceIn(0.0f, 2.0f) }
       val shouldEnableImage = supportImage
       val shouldEnableAudio = supportAudio
       Log.d(TAG, "Enable image: $shouldEnableImage, enable audio: $shouldEnableAudio")
@@ -243,7 +298,15 @@ object LlmChatModelHelper : LlmModelHelper {
         engine.createConversation(
           ConversationConfig(
             samplerConfig =
-              if (accelerator == Accelerator.NPU.label || accelerator == Accelerator.TPU.label) {
+              // Match initialize(): GPU/NPU/TPU use the default sampler.
+              // Reset used to hand GPU a SamplerConfig that initialize
+              // deliberately avoided for Mali/Adreno stability, so the
+              // first reset changed (and could break) generation.
+              if (
+                accelerator == Accelerator.GPU.label ||
+                  accelerator == Accelerator.NPU.label ||
+                  accelerator == Accelerator.TPU.label
+              ) {
                 null
               } else {
                 SamplerConfig(
@@ -263,20 +326,52 @@ object LlmChatModelHelper : LlmModelHelper {
           // Ignore
       }
       instance.conversation = newConversation
+      // Close the old conversation only after the new one exists and is
+      // installed; closing first left the instance pointing at a closed
+      // conversation whenever creation failed.
+      try {
+        oldConversation.close()
+      } catch (_: Throwable) {}
 
       Log.d(TAG, "Resetting done")
     } catch (e: Throwable) {
       Log.d(TAG, "Failed to reset conversation", e)
+      // Rethrow so resetSession's retry loop actually sees the failure
+      // instead of treating a broken reset as success.
+      throw e
+    } finally {
+      // Process-global flag (see initialize()): if createConversation
+      // threw, the reset-to-false after it never ran and constrained
+      // decoding stayed on for the next engine/conversation created in
+      // this process, silently changing its decoding.
+      try {
+        ExperimentalFlags.enableConversationConstrainedDecoding = false
+      } catch (_: Throwable) {}
     }
   }
 
   override fun cleanUp(model: Model, onDone: () -> Unit) {
-    if (model.instance == null) {
+    // Safe cast + always fire onDone: the old early return dropped the
+    // callback callers chain re-initialization off, and the unsafe cast
+    // crashed if the instance belonged to another runtime.
+    val instance = model.instance as? LlmModelInstance
+    if (instance == null) {
+      cleanUpListeners.remove(model.name)
+      // Null only if there is really nothing installed: a non-null
+      // instance here belongs to another runtime (fresh re-init), and
+      // wiping it would orphan that engine.
+      if (model.instance == null) {
+        model.instance = null
+      }
+      onDone()
       return
     }
 
-    val instance = model.instance as LlmModelInstance
-
+    // Stop in-flight generation first; closing under a running stream
+    // left callbacks writing into the UI after cleanup.
+    try {
+      instance.conversation.cancelProcess()
+    } catch (_: Throwable) {}
     try {
       instance.conversation.close()
     } catch (e: Throwable) {
@@ -289,11 +384,21 @@ object LlmChatModelHelper : LlmModelHelper {
       Log.e(TAG, "Failed to close the engine: ${e.message}")
     }
 
-    val onCleanUp = cleanUpListeners.remove(model.name)
-    if (onCleanUp != null) {
-      onCleanUp()
+    // Only the cleanup that still owns the installed instance may fire
+    // the registered listener: a stale cleanup removing it would invoke
+    // the new session's listener (switching off its in-progress flags)
+    // and leave the new session with none.
+    if (model.instance === instance) {
+      val onCleanUp = cleanUpListeners.remove(model.name)
+      if (onCleanUp != null) {
+        onCleanUp()
+      }
     }
-    model.instance = null
+    // A re-initialize may have installed a fresh instance while this close
+    // was blocking; nulling unconditionally would orphan that engine.
+    if (model.instance === instance) {
+      model.instance = null
+    }
 
     onDone()
     Log.d(TAG, "Clean up done.")
@@ -301,7 +406,12 @@ object LlmChatModelHelper : LlmModelHelper {
 
   override fun stopResponse(model: Model) {
     val instance = model.instance as? LlmModelInstance ?: return
-    instance.conversation.cancelProcess()
+    try {
+      instance.conversation.cancelProcess()
+    } catch (e: Throwable) {
+      // Conversation already closed by a racing cleanup/reset.
+      Log.w(TAG, "stopResponse on closed conversation: ${e.message}")
+    }
   }
 
   override fun runInference(
@@ -321,10 +431,9 @@ object LlmChatModelHelper : LlmModelHelper {
       return
     }
 
-    // Set listener.
-    if (!cleanUpListeners.containsKey(model.name)) {
-      cleanUpListeners[model.name] = cleanUpListener
-    }
+    // Always refresh: keeping the first listener forever meant cleanUp
+    // invoked a stale closure from an earlier chat session.
+    cleanUpListeners[model.name] = cleanUpListener
 
     val conversation = instance.conversation
 
@@ -340,7 +449,13 @@ object LlmChatModelHelper : LlmModelHelper {
       contents.add(Content.Text(input))
     }
 
-    conversation.sendMessageAsync(
+    if (contents.isEmpty()) {
+      onError("Nothing to send: empty input.")
+      return
+    }
+
+    try {
+      conversation.sendMessageAsync(
       Contents.of(contents),
       object : MessageCallback {
         override fun onMessage(message: Message) {
@@ -366,8 +481,14 @@ object LlmChatModelHelper : LlmModelHelper {
           }
         }
       },
-      extraContext ?: emptyMap(),
-    )
+        extraContext ?: emptyMap(),
+      )
+    } catch (e: Throwable) {
+      // Closed conversation (racing cleanup/reset) or native send failure:
+      // surface it instead of crashing the caller / hanging the UI.
+      Log.e(TAG, "sendMessageAsync failed", e)
+      onError("Error: ${e.message}")
+    }
   }
 
   private fun Bitmap.toPngByteArray(): ByteArray {

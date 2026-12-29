@@ -408,11 +408,20 @@ limitations under the License.
       return date.toLocaleDateString('en-US', options);
     }
 
+    function readStoredData() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
     function loadData() {
       const isoDate = getISODate(currentDate);
       document.getElementById('current-date-display').textContent = formatDateDisplay(currentDate);
 
-      const allData = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      const allData = readStoredData();
       const entry = allData[isoDate];
 
       const scoreEl = document.getElementById('current-score');
@@ -449,14 +458,25 @@ limitations under the License.
           const dateObj = parseISODate(d);
           const dateLabel = dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
-          li.innerHTML = `
-            <div class="history-date">${dateLabel}</div>
-            <div class="history-score-pill" style="background: hsl(${(item.score-1)*12}, 70%, 60%)">${item.score}</div>
-            <div class="history-comment">${item.comment || 'No notes.'}</div>
-            <button class="delete-btn" onclick="deleteEntry('${d}')" title="Delete entry">
-                <svg fill="currentColor" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
-            </button>
-          `;
+          // Build nodes with textContent: the comment is model/user supplied
+          // and interpolating it into innerHTML was a stored XSS in the
+          // skill webview (it could read localStorage on dashboard open).
+          const dateEl = document.createElement('div');
+          dateEl.className = 'history-date';
+          dateEl.textContent = dateLabel;
+          const scoreEl2 = document.createElement('div');
+          scoreEl2.className = 'history-score-pill';
+          scoreEl2.style.background = `hsl(${(item.score-1)*12}, 70%, 60%)`;
+          scoreEl2.textContent = item.score;
+          const commentEl2 = document.createElement('div');
+          commentEl2.className = 'history-comment';
+          commentEl2.textContent = item.comment || 'No notes.';
+          const deleteBtn = document.createElement('button');
+          deleteBtn.className = 'delete-btn';
+          deleteBtn.title = 'Delete entry';
+          deleteBtn.innerHTML = '<svg fill="currentColor" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
+          deleteBtn.addEventListener('click', () => deleteEntry(d));
+          li.append(dateEl, scoreEl2, commentEl2, deleteBtn);
           historyList.appendChild(li);
         });
       }
@@ -464,10 +484,16 @@ limitations under the License.
       // Update Raw Data
       document.getElementById('raw-json').textContent = JSON.stringify(allData, null, 2);
 
-      // Render Chart if requested
-      if (plotDays > 0) {
+      // Render Chart if requested. Chart.js comes from a CDN, so offline
+      // (or with the CDN filtered) it never loads: calling renderTrendChart
+      // then threw a ReferenceError on every loadData() -- including each
+      // prev/next-date tap -- and left an empty chart box on screen. Hide
+      // the chart area instead; the rest of the dashboard is local.
+      if (plotDays > 0 && typeof Chart !== 'undefined') {
           document.getElementById('chart-container').style.display = 'block';
           renderTrendChart(allData, plotDays);
+      } else {
+          document.getElementById('chart-container').style.display = 'none';
       }
     }
 
@@ -556,7 +582,7 @@ limitations under the License.
 
     function deleteEntry(date) {
         if (confirm(`Delete mood entry for ${date}?`)) {
-            const allData = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+            const allData = readStoredData();
             delete allData[date];
             localStorage.setItem(STORAGE_KEY, JSON.stringify(allData));
             loadData();

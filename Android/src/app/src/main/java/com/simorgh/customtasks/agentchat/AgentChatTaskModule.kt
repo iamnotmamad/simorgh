@@ -5,8 +5,10 @@ import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStoreFile
 import com.simorgh.R
+import com.simorgh.runtime.runtimeHelper
 import com.simorgh.customtasks.common.CustomTask
 import com.simorgh.customtasks.common.CustomTaskDataForBuiltinTask
 import com.simorgh.data.BuiltInTaskId
@@ -15,7 +17,6 @@ import com.simorgh.data.Model
 import com.simorgh.data.Task
 import com.simorgh.proto.McpServers
 import com.simorgh.proto.Skill
-import com.simorgh.ui.llmchat.LlmChatModelHelper
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.tool
 import dagger.Module
@@ -132,6 +133,7 @@ class AgentChatTask @Inject constructor() : CustomTask {
   ) {
     val initialSystemPrompt = systemInstruction?.toString() ?: task.defaultSystemPrompt
     coroutineScope.launch(Dispatchers.Default) {
+      try {
       val skillsJob = launch { agentTools.skillManagerViewModel.loadSkills() }
       val mcpJob = launch { agentTools.mcpManagerViewModel.loadMcpServers() }
       skillsJob.join()
@@ -149,17 +151,29 @@ class AgentChatTask @Inject constructor() : CustomTask {
           toolsPrompt = toolsPrompt,
         )
 
-      LlmChatModelHelper.initialize(
+      // Use the model's real capabilities: forcing vision+audio on a
+      // text-only imported model made agent chat fail to initialize (or
+      // waste RAM on encoders) while the same model worked in chat.
+      // runtimeHelper, not LlmChatModelHelper directly, so an AICore
+      // model from the remote allowlist does not get loaded from a file
+      // path / crash cleanup with ClassCastException.
+      model.runtimeHelper.initialize(
         context = context,
         model = model,
         taskId = task.id,
-        supportImage = true,
-        supportAudio = true,
+        supportImage = model.llmSupportImage,
+        supportAudio = model.llmSupportAudio,
         onDone = onDone,
         systemInstruction = finalSystemInstruction,
         tools = listOf(tool(agentTools)),
         enableConversationConstrainedDecoding = true,
+        coroutineScope = coroutineScope,
       )
+      } catch (e: Throwable) {
+        // Skill/MCP loading failure used to crash viewModelScope and
+        // onDone was never called, leaving the model stuck initializing.
+        onDone(e.message ?: "Agent chat initialization failed")
+      }
     }
   }
 
@@ -169,7 +183,7 @@ class AgentChatTask @Inject constructor() : CustomTask {
     model: Model,
     onDone: () -> Unit,
   ) {
-    LlmChatModelHelper.cleanUp(model = model, onDone = onDone)
+    model.runtimeHelper.cleanUp(model = model, onDone = onDone)
   }
 
   @Composable
@@ -193,6 +207,8 @@ internal object AgentChatTaskModule {
   fun provideMcpServersDataStore(@ApplicationContext context: Context): DataStore<McpServers> {
     return DataStoreFactory.create(
       serializer = McpServersSerializer,
+      // A corrupt .pb must not crash-loop the app forever: reset to defaults.
+      corruptionHandler = ReplaceFileCorruptionHandler { McpServersSerializer.defaultValue },
       produceFile = { context.dataStoreFile("mcp_servers.pb") },
     )
   }
@@ -211,7 +227,11 @@ fun injectSkillsAndMcpTools(
       }
 
   val systemPrompt =
-    if (selectedSkillsNamesAndDescriptions.isBlank() && toolsPrompt.isBlank()) {
+    if (
+      selectedSkillsNamesAndDescriptions.isBlank() &&
+        toolsPrompt.isBlank() &&
+        isDefaultSystemPrompt(baseSystemPrompt)
+    ) {
       ""
     } else {
       baseSystemPrompt

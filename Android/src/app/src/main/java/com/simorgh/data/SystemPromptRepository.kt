@@ -23,7 +23,14 @@ constructor(private val userDataDataStore: DataStore<UserData>) {
    */
   suspend fun updateSystemPrompt(taskId: String, newPrompt: String) {
     userDataDataStore.updateData { userData ->
-      userData.toBuilder().putSecrets(getKey(taskId), newPrompt).build()
+      // A blank prompt means "back to the task default", not an empty system
+      // instruction that silently overrides the default forever (for Agent
+      // Chat that default carries the tool-use instructions).
+      if (newPrompt.isBlank()) {
+        userData.toBuilder().removeSecrets(getKey(taskId)).build()
+      } else {
+        userData.toBuilder().putSecrets(getKey(taskId), newPrompt).build()
+      }
     }
   }
 

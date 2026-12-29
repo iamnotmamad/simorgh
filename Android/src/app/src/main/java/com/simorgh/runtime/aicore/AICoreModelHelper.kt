@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 private const val TAG = "AICoreModelHelper"
+private const val MAX_HISTORY_MESSAGES = 20
 
 data class AICoreChatMessage(val isUser: Boolean, val text: String)
 
@@ -81,10 +82,13 @@ object AICoreModelHelper : LlmModelHelper {
             generativeModel.download().collect { downloadStatus ->
               when (downloadStatus) {
                 is DownloadStatus.DownloadStarted -> {
-                  onDone("Downloading (${downloadStatus.bytesToDownload} bytes)")
+                  // Not onDone: the caller treats a non-empty message with no instance as
+                  // an initialization ERROR, so reporting progress there flashed an error
+                  // state (and cleared `initializing`) for the whole download.
+                  Log.d(TAG, "Downloading (${downloadStatus.bytesToDownload} bytes)")
                 }
                 is DownloadStatus.DownloadProgress -> {
-                  onDone("Downloading (${downloadStatus.totalBytesDownloaded} bytes)")
+                  Log.d(TAG, "Downloading (${downloadStatus.totalBytesDownloaded} bytes)")
                 }
                 is DownloadStatus.DownloadFailed -> {
                   onDone("Download failed: ${downloadStatus.e.message}")
@@ -188,6 +192,9 @@ object AICoreModelHelper : LlmModelHelper {
   ) {
     Log.d(TAG, "Resetting conversation for model '${model.name}'")
     val instance = model.instance as? AICoreModelInstance ?: return
+    // An in-flight inference would otherwise append its (pre-reset) exchange to the cleared
+    // history on completion and resurrect the context the user just reset.
+    instance.inferenceJob?.cancel()
     instance.chatHistory.clear()
     for (msg in initialMessages) {
       instance.chatHistory.add(
@@ -201,6 +208,7 @@ object AICoreModelHelper : LlmModelHelper {
     val instance = model.instance as? AICoreModelInstance
 
     if (instance != null) {
+      instance.inferenceJob?.cancel()
       try {
         instance.generativeModel.close()
       } catch (e: Exception) {
@@ -208,11 +216,21 @@ object AICoreModelHelper : LlmModelHelper {
       }
     }
 
-    val onCleanUp = cleanUpListeners.remove(model.name)
-    if (onCleanUp != null) {
-      onCleanUp()
+    // Only the cleanup that still owns the installed instance may fire
+    // the registered listener: a stale cleanup removing it would invoke
+    // the new session's listener (switching off its in-progress flags)
+    // and leave the new session with none.
+    if (model.instance === instance) {
+      val onCleanUp = cleanUpListeners.remove(model.name)
+      if (onCleanUp != null) {
+        onCleanUp()
+      }
     }
-    model.instance = null
+    // Same stale-cleanup guard as the LiteRT helper: a fresh instance
+    // installed during this close must not be nulled by it.
+    if (model.instance === instance) {
+      model.instance = null
+    }
 
     // Mitigation of OOM relies on the JVM GC now that references are cleared.
     onDone()
@@ -246,8 +264,19 @@ object AICoreModelHelper : LlmModelHelper {
       return
     }
 
-    if (!cleanUpListeners.containsKey(model.name)) {
-      cleanUpListeners[model.name] = cleanUpListener
+    // Always refresh: keeping the first listener forever meant cleanUp invoked a stale
+    // closure from an earlier chat session instead of the current one.
+    cleanUpListeners[model.name] = cleanUpListener
+
+    // Audio was silently dropped and only the first image sent, with no
+    // signal to the user. Fail explicitly instead of answering as if the
+    // attachment was heard/seen.
+    if (audioClips.isNotEmpty()) {
+      onError("Audio input is not supported by this model.")
+      return
+    }
+    if (images.size > 1) {
+      Log.w(TAG, "AICore supports one image per request; sending the first of ${images.size}")
     }
 
     val prompt = formatChatPrompt(instance.chatHistory, input)
@@ -314,24 +343,33 @@ object AICoreModelHelper : LlmModelHelper {
       val flow = instance.generativeModel.generateContentStream(request)
 
       var fullResponse = ""
+      var completed = false
       flow.collect { response ->
+        if (completed) return@collect
         val candidate = response.candidates.firstOrNull()
         val text = candidate?.text ?: ""
 
         fullResponse += text
-        val isDone = candidate?.finishReason != null
-
-        if (isDone) {
-          instance.chatHistory.add(AICoreChatMessage(isUser = true, text = input))
-          instance.chatHistory.add(AICoreChatMessage(isUser = false, text = fullResponse))
+        if (candidate?.finishReason != null) {
+          completed = true
+          appendHistory(instance, input, fullResponse)
           resultListener(text, true, null)
         } else {
           resultListener(text, false, null)
         }
       }
+      if (!completed) {
+        // The stream ended without a finishReason (or emitted nothing at all). Without
+        // this, done=true was never delivered and the chat stayed in "generating" forever,
+        // and the exchange was missing from the history sent with the next prompt.
+        appendHistory(instance, input, fullResponse)
+        resultListener("", true, null)
+      }
     } catch (e: CancellationException) {
       Log.i(TAG, "The inference is cancelled.")
-      // Skip invoking resultListener to avoid ambiguous cancellation state
+      // Deliver done: callers waiting for completion (benchmark, agent
+      // panel, generation queue) hung forever when it was swallowed.
+      resultListener("", true, null)
     } catch (e: Exception) {
       Log.e(TAG, "onError", e)
       onError("Error: ${e.message}")
@@ -407,6 +445,17 @@ object AICoreModelHelper : LlmModelHelper {
         TAG,
         "AICore is not accessible: com.google.android.aicore is not installed on this device.",
       )
+    }
+  }
+
+  private fun appendHistory(instance: AICoreModelInstance, input: String, response: String) {
+    instance.chatHistory.add(AICoreChatMessage(isUser = true, text = input))
+    instance.chatHistory.add(AICoreChatMessage(isUser = false, text = response))
+    // History is resent in full every turn; unbounded growth guaranteed a
+    // token-limit error on long chats, which then wiped the session.
+    // Keep the most recent turns.
+    while (instance.chatHistory.size > MAX_HISTORY_MESSAGES) {
+      instance.chatHistory.removeAt(0)
     }
   }
 

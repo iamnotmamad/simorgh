@@ -1,15 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <!-- user_data.pb holds skill secrets and Hugging Face access/refresh
+             tokens in plain text; keep it out of cloud backup. -->
+        <exclude domain="file" path="datastore/user_data.pb"/>
+        <!-- Chat media belongs to saved sessions; keep it out of cloud backup. -->
+        <exclude domain="file" path="chat_media/"/>
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="datastore/user_data.pb"/>
+        <exclude domain="file" path="chat_media/"/>
     </device-transfer>
-    -->
 </data-extraction-rules>

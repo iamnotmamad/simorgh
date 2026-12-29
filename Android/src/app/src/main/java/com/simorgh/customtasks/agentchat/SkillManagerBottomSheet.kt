@@ -89,6 +89,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.simorgh.ui.common.openUriSafely
 import com.simorgh.SimorghEvent
 import com.simorgh.R
 import com.simorgh.common.clearFocusOnKeyboardDismiss
@@ -183,17 +184,22 @@ fun SkillManagerBottomSheet(
   var previousSearchQuery by remember { mutableStateOf(searchQuery) }
 
   var showSkillLimitBanner by remember { mutableStateOf(false) }
+  // Bumped on every over-limit selection so the auto-hide timer below
+  // restarts even when the banner is already visible (a Boolean key
+  // would not relaunch the effect).
+  var skillLimitBannerTrigger by remember { mutableIntStateOf(0) }
   val selectedSkillsCount by remember {
     derivedStateOf { uiState.skills.count { it.skill.selected } }
   }
 
   LaunchedEffect(selectedSkillsCount) {
     if (selectedSkillsCount > MAX_RECOMMENDED_SKILL_COUNT) {
+      skillLimitBannerTrigger++
       showSkillLimitBanner = true
     }
   }
 
-  LaunchedEffect(showSkillLimitBanner) {
+  LaunchedEffect(skillLimitBannerTrigger) {
     if (showSkillLimitBanner) {
       delay(3000) // 3 seconds
       showSkillLimitBanner = false
@@ -220,7 +226,7 @@ fun SkillManagerBottomSheet(
       }
 
     if (searchQuery != previousSearchQuery) {
-      if (searchQuery.isNotEmpty()) {
+      if (searchQuery.isNotBlank()) {
         isBuiltInExpanded = true
         isCustomExpanded = true
       }
@@ -346,7 +352,7 @@ fun SkillManagerBottomSheet(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier =
-              Modifier.padding(top = 8.dp, bottom = if (searchQuery.isEmpty()) 8.dp else 18.dp)
+              Modifier.padding(top = 8.dp, bottom = if (searchQuery.isBlank()) 8.dp else 18.dp)
                 .height(IntrinsicSize.Min),
           ) {
             // Search bar.
@@ -394,7 +400,11 @@ fun SkillManagerBottomSheet(
             }
           }
 
-          AnimatedVisibility(visible = searchQuery.isEmpty()) {
+          // isBlank, not isEmpty: filtering trims the query, so a
+          // whitespace-only query shows the full list and must not
+          // hide the count/select-all row (no clear button appears
+          // for it either, since that checks the trimmed query).
+          AnimatedVisibility(visible = searchQuery.isBlank()) {
             Row(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
@@ -737,7 +747,9 @@ fun SkillManagerBottomSheet(
         onDone = {
           skillManagerViewModel.dataStoreRepository.saveSecret(
             key = getSkillSecretKey(skillName = it.skill.name),
-            value = curSecret,
+            // Same paste-whitespace trim as the run-time secret dialog:
+            // a padded key saved here broke every later skill call.
+            value = curSecret.trim(),
           )
           showSecretEditorDialog = false
         },
@@ -889,7 +901,7 @@ private fun SkillItemRow(
                       textDecoration = TextDecoration.Underline,
                     ),
                   color = MaterialTheme.customColors.linkColor,
-                  modifier = Modifier.clickable { uriHandler.openUri(skill.homepage) },
+                  modifier = Modifier.clickable { uriHandler.openUriSafely(skill.homepage) },
                 )
                 Icon(
                   Icons.AutoMirrored.Outlined.OpenInNew,

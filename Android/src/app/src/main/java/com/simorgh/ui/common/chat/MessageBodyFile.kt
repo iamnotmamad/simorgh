@@ -30,8 +30,8 @@ fun MessageBodyFile(message: ChatMessageFile) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        val icon = if (message.mimeType == "application/pdf") Icons.Rounded.PictureAsPdf else Icons.Rounded.Article
-        val tint = if (message.mimeType == "application/pdf") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+        val icon = if (isPdfMimeType(message.mimeType)) Icons.Rounded.PictureAsPdf else Icons.Rounded.Article
+        val tint = if (isPdfMimeType(message.mimeType)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
         
         Icon(
             icon,
@@ -49,11 +49,19 @@ fun MessageBodyFile(message: ChatMessageFile) {
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = if (message.mimeType == "application/pdf") "PDF Document" else "Text Document",
+                text = fileTypeLabel(message.mimeType),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 10.sp
             )
         }
     }
+}
+
+internal fun fileTypeLabel(mimeType: String): String {
+    return if (isPdfMimeType(mimeType)) "PDF Document" else "Text Document"
+}
+
+internal fun isPdfMimeType(mimeType: String): Boolean {
+    return mimeType == "application/pdf"
 }

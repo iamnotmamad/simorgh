@@ -50,7 +50,8 @@ fun AICoreAccessPanel() {
             Intent.ACTION_VIEW,
             "https://developers.google.com/ml-kit/genai/aicore-dev-preview".toUri(),
           )
-        context.startActivity(intent)
+        // No browser installed -> ActivityNotFoundException; don't crash.
+        runCatching { context.startActivity(intent) }
       },
       contentPadding = PaddingValues(horizontal = 8.dp),
     ) {

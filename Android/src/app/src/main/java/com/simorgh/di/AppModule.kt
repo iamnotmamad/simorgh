@@ -3,6 +3,7 @@
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.core.Serializer
 import androidx.datastore.dataStoreFile
 import com.simorgh.AppLifecycleProvider
@@ -77,6 +78,8 @@ internal object AppModule {
   ): DataStore<Settings> {
     return DataStoreFactory.create(
       serializer = settingsSerializer,
+      // A corrupt .pb must not crash-loop the app forever: reset to defaults.
+      corruptionHandler = ReplaceFileCorruptionHandler { settingsSerializer.defaultValue },
       produceFile = { context.dataStoreFile("settings.pb") },
     )
   }
@@ -90,6 +93,8 @@ internal object AppModule {
   ): DataStore<CutoutCollection> {
     return DataStoreFactory.create(
       serializer = cutoutsSerializer,
+      // A corrupt .pb must not crash-loop the app forever: reset to defaults.
+      corruptionHandler = ReplaceFileCorruptionHandler { cutoutsSerializer.defaultValue },
       produceFile = { context.dataStoreFile("cutouts.pb") },
     )
   }
@@ -103,6 +108,8 @@ internal object AppModule {
   ): DataStore<UserData> {
     return DataStoreFactory.create(
       serializer = userDataSerializer,
+      // A corrupt .pb must not crash-loop the app forever: reset to defaults.
+      corruptionHandler = ReplaceFileCorruptionHandler { userDataSerializer.defaultValue },
       produceFile = { context.dataStoreFile("user_data.pb") },
     )
   }
@@ -116,6 +123,8 @@ internal object AppModule {
   ): DataStore<BenchmarkResults> {
     return DataStoreFactory.create(
       serializer = benchmarkResultsSerializer,
+      // A corrupt .pb must not crash-loop the app forever: reset to defaults.
+      corruptionHandler = ReplaceFileCorruptionHandler { benchmarkResultsSerializer.defaultValue },
       produceFile = { context.dataStoreFile("benchmark_results.pb") },
     )
   }
@@ -129,6 +138,8 @@ internal object AppModule {
   ): DataStore<Skills> {
     return DataStoreFactory.create(
       serializer = skillsSerializer,
+      // A corrupt .pb must not crash-loop the app forever: reset to defaults.
+      corruptionHandler = ReplaceFileCorruptionHandler { skillsSerializer.defaultValue },
       produceFile = { context.dataStoreFile("skills.pb") },
     )
   }

@@ -65,7 +65,7 @@ fun AddMcpServerFromUrlDialog(
   onSuccess: () -> Unit,
 ) {
   val uiState by mcpManagerViewModel.uiState.collectAsState()
-  val loading = uiState.loadingMcpServer
+  val loading = uiState.addingMcpServer
   val error = uiState.error
 
   val interactionSource = remember { MutableInteractionSource() }
@@ -346,9 +346,12 @@ fun AddMcpServerFromUrlDialog(
   }
 }
 
-private fun isMcpHostApproved(url: String): Boolean {
+internal fun isMcpHostApproved(url: String): Boolean {
   return try {
     val uri = URI(url).normalize()
+    // Only https counts as approved: an http URL on an approved host would skip the
+    // disclaimer while sending the auth header (and tool traffic) in plaintext.
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
     val parsedHost = uri.host?.lowercase() ?: return false
 
     APPROVED_MCP_HOSTS.any { allowed -> parsedHost == allowed || parsedHost.endsWith(".$allowed") }

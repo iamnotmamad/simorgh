@@ -90,6 +90,15 @@ fun AudioRecorderPanel(
   val coroutineScope = rememberCoroutineScope()
 
   var isRecording by remember { mutableStateOf(false) }
+  // Identifies the current recording session. Starting is asynchronous (the
+  // recorder is created inside a launched coroutine), while stopping, the
+  // max-duration callback (IO thread) and closing can all race it: a quick
+  // second tap used to stop a not-yet-created recorder, send an empty clip
+  // and flip the UI to idle while recording then started anyway; and a
+  // manual send racing the max-duration send delivered a second, empty
+  // clip. Every finish path claims the session by bumping the generation
+  // first, so exactly one of them sends, and a superseded start aborts.
+  val sessionGeneration = remember { java.util.concurrent.atomic.AtomicInteger(0) }
   val elapsedMs = remember { mutableLongStateOf(0L) }
   val audioRecordState = remember { mutableStateOf<AudioRecord?>(null) }
   val audioStream = remember { ByteArrayOutputStream() }
@@ -98,8 +107,14 @@ fun AudioRecorderPanel(
     derivedStateOf { "%.1f".format(elapsedMs.longValue.toFloat() / 1000f) }
   }
 
-  // Cleanup on Composable Disposal.
-  DisposableEffect(Unit) { onDispose { audioRecordState.value?.release() } }
+  // Cleanup on Composable Disposal. Stop first so a blocked read() in the recording loop
+  // returns and the loop exits instead of spinning on a released recorder.
+  DisposableEffect(Unit) {
+    onDispose {
+      sessionGeneration.incrementAndGet()
+      val unused = stopRecording(audioRecordState = audioRecordState, audioStream = audioStream)
+    }
+  }
 
   Row(
     modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -109,6 +124,7 @@ fun AudioRecorderPanel(
     // Close button.
     IconButton(
       onClick = {
+        sessionGeneration.incrementAndGet()
         if (isRecording) {
           val unused = stopRecording(audioRecordState = audioRecordState, audioStream = audioStream)
           isRecording = false
@@ -164,28 +180,53 @@ fun AudioRecorderPanel(
       IconButton(
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
         onClick = {
-          coroutineScope.launch {
-            if (!isRecording) {
-              isRecording = true
+          if (!isRecording) {
+            // Claim the session synchronously: setting isRecording inside
+            // the launched coroutine left a window where a second tap was
+            // read as "stop" for a recorder that did not exist yet.
+            isRecording = true
+            val generation = sessionGeneration.incrementAndGet()
+            coroutineScope.launch {
               startRecording(
                 context = context,
                 audioRecordState = audioRecordState,
                 audioStream = audioStream,
                 elapsedMs = elapsedMs,
                 onAmplitudeChanged = onAmplitudeChanged,
+                isSessionCurrent = { generation == sessionGeneration.get() },
                 onMaxDurationReached = {
-                  val curRecordedBytes =
-                    stopRecording(audioRecordState = audioRecordState, audioStream = audioStream)
-                  onSendAudioClip(curRecordedBytes)
-                  isRecording = false
+                  if (sessionGeneration.compareAndSet(generation, generation + 1)) {
+                    val curRecordedBytes =
+                      stopRecording(audioRecordState = audioRecordState, audioStream = audioStream)
+                    if (curRecordedBytes.isNotEmpty()) {
+                      onSendAudioClip(curRecordedBytes)
+                    }
+                    isRecording = false
+                  }
+                },
+                onRecordingFailed = {
+                  if (sessionGeneration.compareAndSet(generation, generation + 1)) {
+                    // Recorder never started (mic busy / permission revoked) or read() failed
+                    // mid-clip. Reset the UI instead of crashing or staying "recording"
+                    // forever, and send whatever was captured before the failure.
+                    val curRecordedBytes =
+                      stopRecording(audioRecordState = audioRecordState, audioStream = audioStream)
+                    if (curRecordedBytes.isNotEmpty()) {
+                      onSendAudioClip(curRecordedBytes)
+                    }
+                    isRecording = false
+                  }
                 },
               )
-            } else {
-              val curRecordedBytes =
-                stopRecording(audioRecordState = audioRecordState, audioStream = audioStream)
-              onSendAudioClip(curRecordedBytes)
-              isRecording = false
             }
+          } else {
+            sessionGeneration.incrementAndGet()
+            val curRecordedBytes =
+              stopRecording(audioRecordState = audioRecordState, audioStream = audioStream)
+            if (curRecordedBytes.isNotEmpty()) {
+              onSendAudioClip(curRecordedBytes)
+            }
+            isRecording = false
           }
         },
         colors = IconButtonDefaults.iconButtonColors(containerColor = getTaskIconColor(task = task)),
@@ -211,37 +252,90 @@ private suspend fun startRecording(
   audioStream: ByteArrayOutputStream,
   elapsedMs: MutableLongState,
   onAmplitudeChanged: (Int) -> Unit,
+  isSessionCurrent: () -> Boolean,
   onMaxDurationReached: () -> Unit,
+  onRecordingFailed: () -> Unit,
 ) {
   Log.d(TAG, "Start recording...")
+  audioStream.reset()
   val minBufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
+  // getMinBufferSize returns ERROR (-2) / ERROR_BAD_VALUE (-1) when the configuration is not
+  // supported; passing that to AudioRecord/ByteArray used to throw and crash the app.
+  if (minBufferSize <= 0) {
+    Log.e(TAG, "Unsupported recording config, minBufferSize=$minBufferSize")
+    onRecordingFailed()
+    return
+  }
 
   audioRecordState.value?.release()
+  audioRecordState.value = null
   val recorder =
-    AudioRecord(
-      MediaRecorder.AudioSource.MIC,
-      SAMPLE_RATE,
-      CHANNEL_CONFIG,
-      AUDIO_FORMAT,
-      minBufferSize,
-    )
+    try {
+      AudioRecord(
+        MediaRecorder.AudioSource.MIC,
+        SAMPLE_RATE,
+        CHANNEL_CONFIG,
+        AUDIO_FORMAT,
+        minBufferSize,
+      )
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to create AudioRecord", e)
+      onRecordingFailed()
+      return
+    }
 
+  // AudioRecord does not throw when the mic is busy or RECORD_AUDIO was revoked after the
+  // permission check; it is created in STATE_UNINITIALIZED and startRecording() then throws
+  // IllegalStateException on the IO thread, crashing the app.
+  if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+    Log.e(TAG, "AudioRecord not initialized, state=${recorder.state}")
+    recorder.release()
+    onRecordingFailed()
+    return
+  }
+
+  if (!isSessionCurrent()) {
+    // Stopped/closed before the recorder existed; do not start recording
+    // behind an idle (or already closed) panel.
+    recorder.release()
+    return
+  }
   audioRecordState.value = recorder
   val buffer = ByteArray(minBufferSize)
 
   // The function will only return when the recording is done (when stopRecording is called).
   coroutineScope {
     launch(Dispatchers.IO) {
-      recorder.startRecording()
+      try {
+        recorder.startRecording()
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to start recording", e)
+        onRecordingFailed()
+        return@launch
+      }
 
       val startMs = System.currentTimeMillis()
       elapsedMs.longValue = 0L
       while (audioRecordState.value?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
         val bytesRead = recorder.read(buffer, 0, buffer.size)
+        if (!isSessionCurrent()) {
+          // Finished by another path while read() was blocked; do not write
+          // into the (already sent / next session's) stream.
+          break
+        }
         if (bytesRead > 0) {
           val currentAmplitude = calculatePeakAmplitude(buffer = buffer, bytesRead = bytesRead)
           onAmplitudeChanged(currentAmplitude)
           audioStream.write(buffer, 0, bytesRead)
+        } else if (bytesRead < 0) {
+          // ERROR / ERROR_INVALID_OPERATION / ERROR_DEAD_OBJECT (e.g. mic taken by another
+          // app or recorder released). Previously this busy-spun until the max duration,
+          // burning a CPU core and then sending an empty/silent clip.
+          if (audioRecordState.value != null) {
+            Log.e(TAG, "AudioRecord.read failed: $bytesRead")
+            onRecordingFailed()
+          }
+          break
         }
         elapsedMs.longValue = System.currentTimeMillis() - startMs
         if (elapsedMs.longValue >= MAX_AUDIO_CLIP_DURATION_SEC * 1000) {
@@ -260,14 +354,26 @@ private fun stopRecording(
   Log.d(TAG, "Stopping recording...")
 
   val recorder = audioRecordState.value
-  if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-    recorder.stop()
+  try {
+    if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+      recorder.stop()
+    }
+  } catch (e: Exception) {
+    // stop() throws IllegalStateException if the recorder was never started or already
+    // released by a concurrent stop/dispose; releasing below is still required.
+    Log.w(TAG, "Failed to stop recorder", e)
   }
   recorder?.release()
   audioRecordState.value = null
 
-  val recordedBytes = audioStream.toByteArray()
-  audioStream.reset()
+  // Atomic drain: a manual send racing the max-duration send must not both
+  // read the same bytes and deliver the clip twice; the loser gets empty.
+  val recordedBytes =
+    synchronized(audioStream) {
+      val bytes = audioStream.toByteArray()
+      audioStream.reset()
+      bytes
+    }
   Log.d(TAG, "Stopped. Recorded ${recordedBytes.size} bytes.")
 
   return recordedBytes

@@ -17,7 +17,6 @@ import com.simorgh.customtasks.common.CustomTask
 import com.simorgh.data.Accelerator
 import com.simorgh.data.BuiltInTaskId
 import com.simorgh.data.Category
-import com.simorgh.data.CategoryInfo
 import com.simorgh.data.Config
 import com.simorgh.data.ConfigKeys
 import com.simorgh.data.DataStoreRepository
@@ -187,11 +186,71 @@ constructor(
   open val uiState = _uiState.asStateFlow()
 
   private var _allowlistModels: MutableList<Model> = mutableListOf()
+
+  // MainActivity.onCreate calls loadModelAllowlist() on every Activity
+  // recreation (rotation, theme/font change) while this ViewModel survives.
+  // Reloading rebuilt every Model object, orphaning the loaded native
+  // engine on the old object (never closed) and resetting user configs;
+  // re-entering chat then loaded a second engine into RAM.
+  @Volatile private var allowlistLoaded = false
+  @Volatile private var allowlistLoading = false
   val allowlistModels: List<Model>
     get() = _allowlistModels
 
   val authService = AuthorizationService(context)
   var curAccessToken: String = ""
+
+  // Callers that asked to initialize/clean up a model while an initialization
+  // was already in flight. Their callbacks used to be dropped silently, so
+  // e.g. handleError's cleanup -> re-initialize chain never ran and the chat
+  // stayed dead. Keyed by model name; guarded by synchronized(pendingCallbacksLock).
+  private val pendingCallbacksLock = Any()
+  private val pendingInitCallbacks =
+    mutableMapOf<String, MutableList<Pair<() -> Unit, (String) -> Unit>>>()
+  private val pendingCleanupCallbacks = mutableMapOf<String, MutableList<() -> Unit>>()
+  // A force re-initialize requested while initialization was in flight (config
+  // change during init). Stored so it is not lost; runs right after init ends.
+  private val pendingForceReinit = mutableMapOf<String, Pair<Context, Task>>()
+
+  // Generation of the latest download request per model. downloadModel()
+  // defers the actual worker start until the engine is stopped
+  // (withModelStopped), which can take seconds; cancelling (or deleting)
+  // in that window only cancelled a worker that did not exist yet and set
+  // the status from disk, and then the deferred action started the
+  // download anyway. A cancel/delete bumps the generation so the deferred
+  // start can tell it was superseded. Guarded by synchronized(downloadGenerations).
+  private val downloadGenerations = mutableMapOf<String, Int>()
+
+  private fun nextDownloadGeneration(modelName: String): Int =
+    synchronized(downloadGenerations) {
+      val next = (downloadGenerations[modelName] ?: 0) + 1
+      downloadGenerations[modelName] = next
+      next
+    }
+
+  private fun invalidatePendingDownload(modelName: String) {
+    nextDownloadGeneration(modelName)
+  }
+
+  private fun isDownloadGenerationCurrent(modelName: String, generation: Int): Boolean =
+    synchronized(downloadGenerations) { downloadGenerations[modelName] == generation }
+
+  private fun drainPendingInitCallbacks(
+    model: Model,
+    error: String?,
+  ) {
+    val callbacks =
+      synchronized(pendingCallbacksLock) { pendingInitCallbacks.remove(model.name) } ?: return
+    for ((onDone, onError) in callbacks) {
+      if (error == null) onDone() else onError(error)
+    }
+  }
+
+  private fun drainPendingCleanupCallbacks(model: Model) {
+    val callbacks =
+      synchronized(pendingCallbacksLock) { pendingCleanupCallbacks.remove(model.name) } ?: return
+    for (callback in callbacks) callback()
+  }
 
   override fun onCleared() {
     authService.dispose()
@@ -270,7 +329,39 @@ constructor(
     }
   }
 
+  /**
+   * Runs [action] only after the model's engine is stopped. Deleting or
+   * replacing the file under a running/initializing engine left the old
+   * weights answering after re-download (initialization status stayed
+   * INITIALIZED, so initializeModel skipped) or loaded a deleted/partial
+   * file natively.
+   */
+  private fun withModelStopped(model: Model, action: () -> Unit) {
+    if (model.instance == null && !model.initializing) {
+      action()
+      return
+    }
+    val task =
+      uiState.value.tasks.firstOrNull { t -> t.models.any { it.name == model.name } }
+        ?: uiState.value.tasks.firstOrNull()
+    viewModelScope.launch(Dispatchers.Default) {
+      if (task != null) {
+        cleanupModel(context = context, task = task, model = model)
+      }
+      var waitedMs = 0L
+      while ((model.initializing || model.instance != null) && waitedMs < 180_000L) {
+        kotlinx.coroutines.delay(100)
+        waitedMs += 100
+        if (task != null && model.instance != null && !model.initializing) {
+          cleanupModel(context = context, task = task, model = model)
+        }
+      }
+      action()
+    }
+  }
+
   open fun downloadModel(task: Task?, model: Model) {
+    val generation = nextDownloadGeneration(model.name)
     // Update status.
     setDownloadStatus(
       curModel = model,
@@ -317,18 +408,31 @@ constructor(
       return
     }
 
-    // Delete the model files first.
-    deleteModel(model = model, removeImportedFromModelList = false)
-
-    // Start to send download request.
-    downloadRepository.downloadModel(
-      task = task,
-      model = model,
-      onStatusUpdated = this::setDownloadStatus,
-    )
+    // Stop the engine before its file is replaced (a running/initializing
+    // engine must not keep answering with old weights after re-download),
+    // but do NOT delete existing model files first: the partial ".tmp" file
+    // is what makes resume possible, and a previously downloaded copy must
+    // survive a failed re-download/update. DownloadWorker writes to the tmp
+    // file and only replaces the final file after a complete download.
+    withModelStopped(model) {
+      if (!isDownloadGenerationCurrent(model.name, generation)) {
+        // Cancelled/deleted (or superseded by a newer download request)
+        // while the engine was stopping; do not start the worker now.
+        Log.d(TAG, "Download of '${model.name}' superseded before it started; skipping.")
+        return@withModelStopped
+      }
+      downloadRepository.downloadModel(
+        task = task,
+        model = model,
+        onStatusUpdated = this::setDownloadStatus,
+      )
+    }
   }
 
   fun cancelDownloadModel(model: Model) {
+    // Also invalidate a download that is still waiting for the engine to
+    // stop and has not reached the repository yet.
+    invalidatePendingDownload(model.name)
     // TODO: b/494029782 - Both litertlm and aicore download and storage should be unified into a
     // model repository.
     // AICore models cannot be deleted from the download repository within the app.
@@ -336,10 +440,31 @@ constructor(
       return
     }
     downloadRepository.cancelDownloadModel(model)
-    deleteModel(model = model, removeImportedFromModelList = false)
+    // Keep the partial ".tmp" file (resume) and any previously downloaded
+    // copy; cancelling must not destroy them. Reflect what is actually on
+    // disk (partially downloaded / succeeded / not downloaded) instead of
+    // deleting the model.
+    setDownloadStatus(curModel = model, status = getModelDownloadStatus(model = model))
   }
 
   fun deleteModel(model: Model, removeImportedFromModelList: Boolean = true) {
+    // A download still waiting for the engine to stop must not start after
+    // the delete and resurrect the model.
+    invalidatePendingDownload(model.name)
+    // Stop any running download first: deleting the folder under a live
+    // worker let it keep writing and report success for a deleted model
+    // (or resurrect the folder on the next file). Cancel via the repository
+    // directly so the partial-file status refresh in cancelDownloadModel()
+    // does not run against a model that is about to be deleted.
+    if (model.runtimeType != RuntimeType.AICORE) {
+      downloadRepository.cancelDownloadModel(model)
+    }
+    withModelStopped(model) {
+      deleteModelFiles(model = model, removeImportedFromModelList = removeImportedFromModelList)
+    }
+  }
+
+  private fun deleteModelFiles(model: Model, removeImportedFromModelList: Boolean = true) {
     // If the currently downloaded model is an updatable version, reset the model to its latest
     // version and mark it as not updatable upon deletion.
     if (model.updatable) {
@@ -356,10 +481,19 @@ constructor(
       deleteDirFromExternalFilesDir(model.normalizedName)
     }
 
-    // Update model download status to NotDownloaded.
-    val curModelDownloadStatus = uiState.value.modelDownloadStatus.toMutableMap()
-    curModelDownloadStatus[model.name] =
-      ModelDownloadStatus(status = ModelDownloadStatusType.NOT_DOWNLOADED)
+    // The engine is stopped by withModelStopped; reset initialization
+    // status too, otherwise a re-downloaded model keeps answering with the
+    // old weights because initializeModel sees INITIALIZED and skips.
+    updateModelInitializationStatus(
+      model = model,
+      status = ModelInitializationStatusType.NOT_INITIALIZED,
+    )
+
+    // The download-status map is updated inside _uiState.update below, from
+    // the current state: this runs on Dispatchers.Default (withModelStopped)
+    // while download progress arrives on the main thread, and a map snapshot
+    // taken here overwrote a concurrent SUCCEEDED/progress update (or was
+    // itself overwritten, resurrecting the deleted model's status).
 
     // Delete model from the list if model is imported as a local model and
     // removeImportedFromModelList is
@@ -372,20 +506,31 @@ constructor(
         }
         curTask.updateTrigger.value = System.currentTimeMillis()
       }
-      curModelDownloadStatus.remove(model.name)
 
-      // Update data store.
-      val importedModels = dataStoreRepository.readImportedModels().toMutableList()
-      val importedModelIndex = importedModels.indexOfFirst { it.fileName == model.name }
-      if (importedModelIndex >= 0) {
-        importedModels.removeAt(importedModelIndex)
+      // Update data store atomically (see updateImportedModels): this runs
+      // on Dispatchers.Default when the deleted model had a running engine,
+      // while imports/metadata edits write the same list from the main
+      // thread.
+      dataStoreRepository.updateImportedModels { importedModels ->
+        val mutable = importedModels.toMutableList()
+        val importedModelIndex = mutable.indexOfFirst { it.fileName == model.name }
+        if (importedModelIndex >= 0) {
+          mutable.removeAt(importedModelIndex)
+        }
+        mutable
       }
-      dataStoreRepository.saveImportedModels(importedModels = importedModels)
     }
-    _uiState.update {
-      it.copy(
+    _uiState.update { state ->
+      val curModelDownloadStatus = state.modelDownloadStatus.toMutableMap()
+      if (model.imported && removeImportedFromModelList) {
+        curModelDownloadStatus.remove(model.name)
+      } else {
+        curModelDownloadStatus[model.name] =
+          ModelDownloadStatus(status = ModelDownloadStatusType.NOT_DOWNLOADED)
+      }
+      state.copy(
         modelDownloadStatus = curModelDownloadStatus,
-        tasks = it.tasks.toList(),
+        tasks = state.tasks.toList(),
         modelImportingUpdateTrigger = System.currentTimeMillis(),
       )
     }
@@ -400,68 +545,141 @@ constructor(
     onError: (String) -> Unit = {},
   ) {
     viewModelScope.launch(Dispatchers.Default) {
-      // Skip if initialized already.
-      if (
-        !force &&
-          uiState.value.modelInitializationStatus[model.name]?.status ==
-            ModelInitializationStatusType.INITIALIZED
-      ) {
-        Log.d(TAG, "Model '${model.name}' has been initialized. Skipping.")
-        return@launch
+      // Decide atomically: two concurrent launches used to both pass the
+      // initializing check and create two native engines, leaking one.
+      val action =
+        synchronized(model) {
+          when {
+            !force &&
+              uiState.value.modelInitializationStatus[model.name]?.status ==
+                ModelInitializationStatusType.INITIALIZED &&
+              model.instance != null -> "already"
+            model.initializing -> {
+              model.cleanUpAfterInit = false
+              synchronized(pendingCallbacksLock) {
+                pendingInitCallbacks.getOrPut(model.name) { mutableListOf() }
+                  .add(onDone to onError)
+                if (force) {
+                  pendingForceReinit[model.name] = context.applicationContext to task
+                }
+              }
+              "queued"
+            }
+            else -> {
+              model.initializing = true
+              "start"
+            }
+          }
+        }
+      when (action) {
+        "already" -> {
+          Log.d(TAG, "Model '${model.name}' has been initialized. Skipping.")
+          onDone()
+          return@launch
+        }
+        "queued" -> {
+          Log.d(TAG, "Model '${model.name}' is being initialized. Queueing callback.")
+          return@launch
+        }
       }
 
-      // Skip if initialization is in progress.
-      if (model.initializing) {
+      // Clean up any previous instance before re-initializing. Keep
+      // initializing=true across it so a concurrent initializeModel cannot
+      // slip in between cleanup and init and create a second engine.
+      cleanupModel(
+        context = context,
+        task = task,
+        model = model,
+        clearInitializing = false,
+      )
+      synchronized(model) {
+        model.initializing = true
         model.cleanUpAfterInit = false
-        Log.d(TAG, "Model '${model.name}' is being initialized. Skipping.")
-        return@launch
       }
 
-      // Clean up.
-      cleanupModel(context = context, task = task, model = model)
-
-      // Start initialization.
       Log.d(TAG, "Initializing model '${model.name}'...")
-      model.initializing = true
       updateModelInitializationStatus(
         model = model,
         status = ModelInitializationStatusType.INITIALIZING,
       )
 
-      val onDoneFn: (error: String) -> Unit = { error ->
-        model.initializing = false
+      val onDoneFn: (error: String) -> Unit = onDoneFn@{ error ->
+        synchronized(model) { model.initializing = false }
         if (model.instance != null) {
           Log.d(TAG, "Model '${model.name}' initialized successfully")
           updateModelInitializationStatus(
             model = model,
             status = ModelInitializationStatusType.INITIALIZED,
           )
+          val reinit =
+            synchronized(pendingCallbacksLock) { pendingForceReinit.remove(model.name) }
           if (model.cleanUpAfterInit) {
             Log.d(TAG, "Model '${model.name}' needs cleaning up after init.")
             cleanupModel(context = context, task = task, model = model)
+          } else if (reinit != null) {
+            // Config changed while initializing: re-initialize with the new
+            // config instead of silently keeping the old engine. Defer this
+            // round's callbacks until the re-init finishes so callers do not
+            // act on the stale engine.
+            val queued =
+              synchronized(pendingCallbacksLock) {
+                pendingInitCallbacks.remove(model.name) ?: mutableListOf()
+              }
+            initializeModel(
+              context = reinit.first,
+              task = reinit.second,
+              model = model,
+              force = true,
+              onDone = {
+                onDone()
+                queued.forEach { it.first() }
+              },
+              onError = { message ->
+                onError(message)
+                queued.forEach { it.second(message) }
+              },
+            )
+            return@onDoneFn
           }
           onDone()
-        } else if (error.isNotEmpty()) {
-          Log.d(TAG, "Model '${model.name}' failed to initialize")
+          drainPendingInitCallbacks(model, error = null)
+        } else {
+          // An empty error with no instance used to leave the status stuck
+          // on INITIALIZING forever with neither callback fired.
+          val message = error.ifEmpty { "Model initialization failed" }
+          Log.d(TAG, "Model '${model.name}' failed to initialize: $message")
           updateModelInitializationStatus(
             model = model,
             status = ModelInitializationStatusType.ERROR,
-            error = error,
+            error = message,
           )
-          onError(error)
+          synchronized(pendingCallbacksLock) { pendingForceReinit.remove(model.name) }
+          drainPendingCleanupCallbacks(model)
+          onError(message)
+          drainPendingInitCallbacks(model, error = message)
         }
       }
 
       // Call the model initialization function.
-      val systemPrompt = SystemPromptHelper.getEffectiveSystemPrompt(systemPromptRepository, task)
-      getCustomTaskByTaskId(id = task.id)
-        ?.initializeModelFn(
+      val customTask = getCustomTaskByTaskId(id = task.id)
+      if (customTask == null) {
+        // Used to leave initializing=true and the status stuck forever.
+        onDoneFn("No task handler found for '${task.id}'")
+        return@launch
+      }
+      try {
+        val systemPrompt = SystemPromptHelper.getEffectiveSystemPrompt(systemPromptRepository, task)
+        customTask.initializeModelFn(
           context = context,
           coroutineScope = viewModelScope,
           model = model,
           systemInstruction = Contents.of(systemPrompt),
           onDone = onDoneFn,
         )
+      } catch (e: Throwable) {
+        Log.e(TAG, "Model '${model.name}' initialization threw", e)
+        onDoneFn(e.message ?: "Model initialization failed")
+      }
     }
   }
 
@@ -471,6 +689,7 @@ constructor(
     model: Model,
     instanceToCleanUp: Any? = model.instance,
     onDone: () -> Unit = {},
+    clearInitializing: Boolean = true,
   ) {
     if (instanceToCleanUp != null && instanceToCleanUp !== model.instance) {
       Log.d(TAG, "Stale cleanup request for ${model.name}. Aborting.")
@@ -482,67 +701,109 @@ constructor(
       model.cleanUpAfterInit = false
       Log.d(TAG, "Cleaning up model '${model.name}'...")
       val onDoneFn: () -> Unit = {
-        model.instance = null
-        model.initializing = false
-        updateModelInitializationStatus(
-          model = model,
-          status = ModelInitializationStatusType.NOT_INITIALIZED,
-        )
+        // Cleanup runs on whichever thread asked for it and closing the
+        // native engine can block, while a force re-initialize (config
+        // change / error recovery) can install a fresh instance meanwhile.
+        // The entry check above cannot see that: it ran before the close.
+        // Only clear state that still belongs to the instance this cleanup
+        // owned, or the late callback nulls the new engine (leaking it,
+        // unreachable) and flips a healthy INITIALIZED model back to
+        // NOT_INITIALIZED.
+        val stillOwnsInstance =
+          model.instance == null || model.instance === instanceToCleanUp
+        if (stillOwnsInstance) {
+          model.instance = null
+          if (clearInitializing) {
+            synchronized(model) { model.initializing = false }
+          }
+          updateModelInitializationStatus(
+            model = model,
+            status = ModelInitializationStatusType.NOT_INITIALIZED,
+          )
+        }
         Log.d(TAG, "Clean up model '${model.name}' done")
         onDone()
+        drainPendingCleanupCallbacks(model)
       }
-      getCustomTaskByTaskId(id = task.id)
-        ?.cleanUpModelFn(
+      val customTask = getCustomTaskByTaskId(id = task.id)
+      if (customTask == null) {
+        // Still clear the instance and fire the callback; dropping it left
+        // callers (e.g. error recovery) waiting forever.
+        Log.w(TAG, "No task handler for '${task.id}' during cleanup of '${model.name}'")
+        onDoneFn()
+        return
+      }
+      try {
+        customTask.cleanUpModelFn(
           context = context,
           coroutineScope = viewModelScope,
           model = model,
           onDone = onDoneFn,
         )
-    } else {
+      } catch (e: Throwable) {
+        Log.e(TAG, "Cleanup of '${model.name}' threw", e)
+        onDoneFn()
+      }
+    } else if (model.initializing) {
       // When model is being initialized and we are trying to clean it up at same time, we mark it
       // to clean up and it will be cleaned up after initialization is done.
-      if (model.initializing) {
-        Log.d(
-          TAG,
-          "Model '${model.name}' is still initializing.. Will clean up after it is done initializing",
-        )
-        model.cleanUpAfterInit = true
+      Log.d(
+        TAG,
+        "Model '${model.name}' is still initializing.. Will clean up after it is done initializing",
+      )
+      model.cleanUpAfterInit = true
+      synchronized(pendingCallbacksLock) {
+        pendingCleanupCallbacks.getOrPut(model.name) { mutableListOf() }.add(onDone)
       }
+    } else {
+      // Nothing to clean up. The callback must still fire: handleError
+      // chains re-initialization off it, and an error before init (instance
+      // already null) used to dead-end the chat.
+      onDone()
     }
   }
 
   fun setDownloadStatus(curModel: Model, status: ModelDownloadStatus) {
-    // Update model download progress.
-    val curModelDownloadStatus = uiState.value.modelDownloadStatus.toMutableMap()
-    curModelDownloadStatus[curModel.name] = status
-    // Delete downloaded file if status is failed or not_downloaded.
-    if (
-      status.status == ModelDownloadStatusType.FAILED ||
-        status.status == ModelDownloadStatusType.NOT_DOWNLOADED
-    ) {
-      deleteFileFromExternalFilesDir(curModel.downloadFileName)
-    }
+    // Update model download progress. Compute the new map inside update {}
+    // from the current state: initialization/cleanup/delete updates run on
+    // Dispatchers.Default while download callbacks arrive on the main
+    // thread, and read-modify-write outside update {} let whichever wrote
+    // last silently drop the other's entry change.
+    // On failure/cancel keep both the partial ".tmp" file (so the next attempt can
+    // resume instead of restarting a multi-GB download) and any previously
+    // downloaded copy. The old code deleted externalFilesDir/<downloadFileName>,
+    // which is not even the model's real path (normalizedName/<version>/...);
+    // deleting the real path here would destroy resume and the previous copy.
+    // Explicit deleteModel() is the only path that removes model files.
 
-    _uiState.update { it.copy(modelDownloadStatus = curModelDownloadStatus) }
+    _uiState.update { state ->
+      state.copy(modelDownloadStatus = state.modelDownloadStatus + (curModel.name to status))
+    }
   }
 
   fun setInitializationStatus(model: Model, status: ModelInitializationStatus) {
-    val curStatus = uiState.value.modelInitializationStatus.toMutableMap()
-    if (curStatus.containsKey(model.name)) {
-      val initializedBackends = curStatus[model.name]?.initializedBackends ?: setOf()
-      val backend =
-        model.getStringConfigValue(
-          key = ConfigKeys.ACCELERATOR,
-          defaultValue = Accelerator.GPU.label,
+    val backend =
+      model.getStringConfigValue(
+        key = ConfigKeys.ACCELERATOR,
+        defaultValue = Accelerator.GPU.label,
+      )
+    _uiState.update { state ->
+      val curStatus = state.modelInitializationStatus
+      if (!curStatus.containsKey(model.name)) {
+        state
+      } else {
+        val initializedBackends = curStatus[model.name]?.initializedBackends ?: setOf()
+        val newInitializedBackends =
+          if (status.status == ModelInitializationStatusType.INITIALIZED) {
+            initializedBackends + backend
+          } else {
+            initializedBackends
+          }
+        state.copy(
+          modelInitializationStatus =
+            curStatus + (model.name to status.copy(initializedBackends = newInitializedBackends))
         )
-      val newInitializedBackends =
-        if (status.status == ModelInitializationStatusType.INITIALIZED) {
-          initializedBackends + backend
-        } else {
-          initializedBackends
-        }
-      curStatus[model.name] = status.copy(initializedBackends = newInitializedBackends)
-      _uiState.update { it.copy(modelInitializationStatus = curStatus) }
+      }
     }
   }
 
@@ -598,20 +859,33 @@ constructor(
     dataStoreRepository.saveTheme(theme = theme)
   }
 
+  fun saveAiChatNamingEnabled(enabled: Boolean) {
+    dataStoreRepository.saveAiChatNamingEnabled(enabled = enabled)
+  }
+
   fun getModelUrlResponse(model: Model, accessToken: String? = null): Int {
+    var connection: HttpURLConnection? = null
     try {
       val url = URL(model.url)
-      val connection = url.openConnection() as HttpURLConnection
-      if (accessToken != null) {
+      connection = url.openConnection() as HttpURLConnection
+      // Probe only: never download the (multi-GB) body, and never hang forever
+      // on a dead network while the UI shows "checking access" with no cancel.
+      connection.connectTimeout = 15_000
+      connection.readTimeout = 15_000
+      connection.setRequestProperty("Range", "bytes=0-0")
+      if (accessToken != null && com.simorgh.data.isHuggingFaceUrl(model.url)) {
         connection.setRequestProperty("Authorization", "Bearer $accessToken")
       }
       connection.connect()
 
-      // Report the result.
-      return connection.responseCode
+      // A 206 answer to the range probe means the file is accessible.
+      val code = connection.responseCode
+      return if (code == HttpURLConnection.HTTP_PARTIAL) HttpURLConnection.HTTP_OK else code
     } catch (e: Exception) {
       Log.e(TAG, "$e")
       return -1
+    } finally {
+      connection?.disconnect()
     }
   }
 
@@ -640,6 +914,12 @@ constructor(
       val modelIndex = task.models.indexOfFirst { info.fileName == it.name && it.imported }
       if (modelIndex >= 0) {
         Log.d(TAG, "duplicated imported model found in task. Removing it first")
+        val oldModel = task.models[modelIndex]
+        if (oldModel.instance != null || oldModel.initializing) {
+          // Re-importing over a loaded model orphaned its engine in RAM;
+          // the next run loaded a second copy.
+          cleanupModel(context = context, task = task, model = oldModel)
+        }
         task.models.removeAt(modelIndex)
       }
       if (
@@ -655,45 +935,53 @@ constructor(
       task.updateTrigger.value = System.currentTimeMillis()
     }
 
-    // Add initial status and states.
-    val modelDownloadStatus = uiState.value.modelDownloadStatus.toMutableMap()
-    val modelInstances = uiState.value.modelInitializationStatus.toMutableMap()
-    if (model.url.isNotEmpty()) {
-      modelDownloadStatus[model.name] = getModelDownloadStatus(model = model)
-    } else {
-      modelDownloadStatus[model.name] =
+    // Add initial status and states, computed inside update {} from the
+    // current state so a concurrent initialization/download update on
+    // another thread is not overwritten by a stale map snapshot.
+    val initialDownloadStatus =
+      if (model.url.isNotEmpty()) {
+        getModelDownloadStatus(model = model)
+      } else {
         ModelDownloadStatus(
           status = ModelDownloadStatusType.SUCCEEDED,
           receivedBytes = info.fileSize,
           totalBytes = info.fileSize,
         )
-    }
-    modelInstances[model.name] =
-      ModelInitializationStatus(status = ModelInitializationStatusType.NOT_INITIALIZED)
-
-    // Update ui state.
-    _uiState.update {
-      it.copy(
-        tasks = it.tasks.toList(),
-        modelDownloadStatus = modelDownloadStatus,
-        modelInitializationStatus = modelInstances,
+      }
+    _uiState.update { state ->
+      state.copy(
+        tasks = state.tasks.toList(),
+        modelDownloadStatus = state.modelDownloadStatus + (model.name to initialDownloadStatus),
+        modelInitializationStatus =
+          state.modelInitializationStatus +
+            (model.name to
+              ModelInitializationStatus(status = ModelInitializationStatusType.NOT_INITIALIZED)),
         modelImportingUpdateTrigger = System.currentTimeMillis(),
       )
     }
 
-    // Add to data store.
-    val importedModels = dataStoreRepository.readImportedModels().toMutableList()
-    val importedModelIndex = importedModels.indexOfFirst { info.fileName == it.fileName }
-    if (importedModelIndex >= 0) {
-      Log.d(TAG, "duplicated imported model found in data store. Removing it first")
-      importedModels.removeAt(importedModelIndex)
+    // Add to data store atomically (see updateImportedModels).
+    dataStoreRepository.updateImportedModels { importedModels ->
+      val mutable = importedModels.toMutableList()
+      val importedModelIndex = mutable.indexOfFirst { info.fileName == it.fileName }
+      if (importedModelIndex >= 0) {
+        Log.d(TAG, "duplicated imported model found in data store. Removing it first")
+        mutable.removeAt(importedModelIndex)
+      }
+      mutable.add(info)
+      mutable
     }
-    importedModels.add(info)
-    dataStoreRepository.saveImportedModels(importedModels = importedModels)
   }
 
   fun updateModelMetadata(modelName: String, newDisplayName: String, newTags: List<String>, newDescription: String, newSupportTranslation: Boolean) {
     Log.d(TAG, "Updating model metadata for $modelName")
+    // Trim like the import dialog does: a whitespace-only display name
+    // passed every ifEmpty { name } fallback in the UI, so the model
+    // showed as a blank row everywhere and sorted by its spaces, with
+    // the blank persisted to the DataStore. Fall back to the file name,
+    // matching what import stores when the name field is left empty.
+    val trimmedDisplayName = newDisplayName.trim().ifEmpty { modelName }
+    val trimmedDescription = newDescription.trim()
     val supportsTranslate = newSupportTranslation || newTags.contains("translation") || newTags.contains("ترجمه")
 
     var foundModel: com.simorgh.data.Model? = null
@@ -701,13 +989,17 @@ constructor(
     for (task in uiState.value.tasks) {
       val index = task.models.indexOfFirst { it.name == modelName }
       if (index >= 0) {
-        val oldModel = task.models[index]
-        val newModel = oldModel.copy(
-          displayName = newDisplayName,
-          tags = newTags,
-          info = newDescription,
-          llmSupportTranslate = supportsTranslate
-        )
+        // One shared copy for every task: creating a copy per task split
+        // the model into divergent objects (config values, instance), so a
+        // config change made through one task was invisible in another.
+        val newModel =
+          foundModel
+            ?: task.models[index].copy(
+              displayName = trimmedDisplayName,
+              tags = newTags,
+              info = trimmedDescription,
+              llmSupportTranslate = supportsTranslate
+            )
         task.models[index] = newModel
         task.updateTrigger.value = System.currentTimeMillis()
         foundModel = newModel
@@ -731,27 +1023,36 @@ constructor(
       }
     }
     
-    val importedModels = dataStoreRepository.readImportedModels().toMutableList()
-    val importedModelIndex = importedModels.indexOfFirst { it.fileName == modelName }
-    if (importedModelIndex >= 0) {
-      val oldInfo = importedModels[importedModelIndex]
-      val builder = oldInfo.toBuilder()
-        .setDisplayName(newDisplayName)
-        .setDescription(newDescription)
-        .clearTags()
-        .addAllTags(newTags)
-      
-      val llmConfigBuilder = oldInfo.llmConfig.toBuilder()
-        .setSupportMobileActions(supportsTranslate)
-      
-      builder.setLlmConfig(llmConfigBuilder.build())
-      importedModels[importedModelIndex] = builder.build()
-      dataStoreRepository.saveImportedModels(importedModels = importedModels)
+    // Update data store atomically (see updateImportedModels), building the
+    // replacement from the entry as stored at write time.
+    dataStoreRepository.updateImportedModels { importedModels ->
+      val mutable = importedModels.toMutableList()
+      val importedModelIndex = mutable.indexOfFirst { it.fileName == modelName }
+      if (importedModelIndex >= 0) {
+        val oldInfo = mutable[importedModelIndex]
+        val builder = oldInfo.toBuilder()
+          .setDisplayName(trimmedDisplayName)
+          .setDescription(trimmedDescription)
+          .clearTags()
+          .addAllTags(newTags)
+
+        val llmConfigBuilder = oldInfo.llmConfig.toBuilder()
+          .setSupportMobileActions(supportsTranslate)
+
+        builder.setLlmConfig(llmConfigBuilder.build())
+        mutable[importedModelIndex] = builder.build()
+      }
+      mutable
     }
 
     _uiState.update {
       it.copy(
         tasks = it.tasks.toList(),
+        // The edited model may be the selected one; selectModel() refuses
+        // same-name swaps, so refresh it here or chat keeps the old copy.
+        selectedModel =
+          if (foundModel != null && it.selectedModel.name == modelName) foundModel
+          else it.selectedModel,
         modelImportingUpdateTrigger = System.currentTimeMillis()
       )
     }
@@ -769,7 +1070,7 @@ constructor(
 
       // Check expiration (with 5-minute buffer).
       val curTs = System.currentTimeMillis()
-      val expirationTs = tokenData.expiresAtMs - 5 * 60
+      val expirationTs = tokenData.expiresAtMs - 5 * 60 * 1000L
       Log.d(
         TAG,
         "Checking whether token has expired or not. Current ts: $curTs, expires at: $expirationTs",
@@ -921,12 +1222,18 @@ constructor(
             // Start download for partially downloaded models.
             val downloadStatus = uiState.value.modelDownloadStatus[model.name]?.status
             if (downloadStatus == ModelDownloadStatusType.PARTIALLY_DOWNLOADED) {
-              if (
-                tokenStatusAndData.status == TokenStatus.NOT_EXPIRED &&
-                  tokenStatusAndData.data != null
-              ) {
-                model.accessToken = tokenStatusAndData.data.accessToken
-              }
+              // Only attach the HF token for huggingface.co itself; an imported
+              // model can point at any URL and must not receive the token.
+              model.accessToken =
+                if (
+                  tokenStatusAndData.status == TokenStatus.NOT_EXPIRED &&
+                    tokenStatusAndData.data != null &&
+                    com.simorgh.data.isHuggingFaceUrl(model.url)
+                ) {
+                  tokenStatusAndData.data.accessToken
+                } else {
+                  null
+                }
               Log.d(TAG, "Sending a new download request for '${model.name}'")
               downloadRepository.downloadModel(
                 task = task,
@@ -943,6 +1250,13 @@ constructor(
   }
 
   fun loadModelAllowlist() {
+    synchronized(this) {
+      if (allowlistLoaded || allowlistLoading) {
+        Log.d(TAG, "Model allowlist already loaded/loading. Skipping reload.")
+        return
+      }
+      allowlistLoading = true
+    }
     _uiState.update { it.copy(loadingModelAllowlist = true, loadingModelAllowlistError = "") }
 
     viewModelScope.launch(Dispatchers.IO) {
@@ -958,6 +1272,7 @@ constructor(
 
         if (modelAllowlist == null) {
           Log.e(TAG, "No allowlist found!")
+          allowlistLoading = false
           _uiState.update { it.copy(loadingModelAllowlist = false, loadingModelAllowlistError = "Offline list missing") }
           return@launch
         }
@@ -997,8 +1312,11 @@ constructor(
         
         processPendingDownloads()
         checkAICoreModelStatuses()
+        allowlistLoaded = true
+        allowlistLoading = false
 
       } catch (e: Exception) {
+        allowlistLoading = false
         Log.e(TAG, "Fatal error in loadModelAllowlist", e)
         _uiState.update { it.copy(loadingModelAllowlist = false, loadingModelAllowlistError = e.message ?: "Unknown Error") }
       }
@@ -1006,16 +1324,11 @@ constructor(
   }
 
   fun clearLoadModelAllowlistError() {
-    val curTasks = getActiveCustomTasks().map { it.task }
-    processTasks()
+    // Only clear the error. Rebuilding UI state here re-added imported
+    // models to task lists (duplicates), reset initialization status and
+    // user configs via preProcess(), and orphaned any loaded engine.
     _uiState.update {
-      createUiState()
-        .copy(
-          loadingModelAllowlist = false,
-          tasks = curTasks,
-          loadingModelAllowlistError = "",
-          tasksByCategory = groupTasksByCategory(),
-        )
+      it.copy(loadingModelAllowlist = false, loadingModelAllowlistError = "")
     }
   }
 
@@ -1071,15 +1384,35 @@ constructor(
     }
   }
 
+  /**
+   * Path of the partial-download tmp file, mirroring DownloadWorker.
+   *
+   * Model.getPath() cannot be used here: for zip models it returns the
+   * unzipped directory and ignores the fileName argument, so a partial
+   * zip download was never seen as resumable (the unzip dir does not
+   * exist yet) and, after a crashed unzip, the directory itself was
+   * measured as the received bytes.
+   */
+  private fun tmpDownloadFile(model: Model): File {
+    val tmpFileName = "${model.downloadFileName}.$TMP_FILE_EXT"
+    val relativePath =
+      when {
+        model.imported -> listOf(IMPORTS_DIR, tmpFileName)
+        model.localFileRelativeDirPathOverride.isNotEmpty() ->
+          listOf(model.localFileRelativeDirPathOverride, tmpFileName)
+        else -> listOf(model.normalizedName, model.version, tmpFileName)
+      }
+    return File(externalFilesDir, relativePath.joinToString(File.separator))
+  }
+
   private fun isModelPartiallyDownloaded(model: Model): Boolean {
     if (model.localModelFilePathOverride.isNotEmpty()) {
       return false
     }
 
-    // A model is partially downloaded when the tmp file exists.
-    val tmpFilePath =
-      model.getPath(context = context, fileName = "${model.downloadFileName}.$TMP_FILE_EXT")
-    return File(tmpFilePath).exists()
+    // A model is partially downloaded when a non-empty tmp file exists.
+    val tmpFile = tmpDownloadFile(model)
+    return tmpFile.exists() && tmpFile.length() > 0
   }
 
   private fun createEmptyUiState(): ModelManagerUiState {
@@ -1241,9 +1574,6 @@ constructor(
   private fun groupTasksByCategory(): Map<String, List<Task>> {
     val tasks = getActiveCustomTasks().map { it.task }
 
-    val categoryMap: Map<String, CategoryInfo> =
-      tasks.associateBy { it.category.id }.mapValues { it.value.category }
-
     val groupedTasks = tasks.groupBy { it.category.id }
     val groupedSortedTasks: MutableMap<String, List<Task>> = mutableMapOf()
     // Sort the tasks in categories by pre-defined order. Sort other tasks by label.
@@ -1265,11 +1595,12 @@ constructor(
             } else if (indexB != -1) {
               1
             } else {
-              val ca = categoryMap[a.id]!!
-              val cb = categoryMap[b.id]!!
-              val caLabel = getCategoryLabel(context = context, category = ca)
-              val cbLabel = getCategoryLabel(context = context, category = cb)
-              caLabel.compareTo(cbLabel)
+              // Neither task is in the pre-defined order: sort by label,
+              // like the other categories. This used to look the tasks up
+              // in a map keyed by category id (categoryMap[a.id]!!), which
+              // is always null for a task id, so adding any LLM task
+              // outside PREDEFINED_LLM_TASK_ORDER crashed the home load.
+              a.label.compareTo(b.label)
             }
           } else {
             a.label.compareTo(b.label)
@@ -1282,17 +1613,6 @@ constructor(
     }
 
     return groupedSortedTasks
-  }
-
-  private fun getCategoryLabel(context: Context, category: CategoryInfo): String {
-    val stringRes = category.labelStringRes
-    val label = category.label
-    if (stringRes != null) {
-      return context.getString(stringRes)
-    } else if (label != null) {
-      return label
-    }
-    return context.getString(R.string.category_unlabeled)
   }
 
   /**
@@ -1318,20 +1638,19 @@ constructor(
     var receivedBytes = 0L
     var totalBytes = 0L
 
+    // Fully downloaded wins over a leftover ".tmp" file: a stale partial next
+    // to a complete model must not trigger a pointless auto-resume.
+    if (isModelDownloaded(model = model)) {
+      status = ModelDownloadStatusType.SUCCEEDED
+      Log.d(TAG, "${model.name} has been downloaded.")
+    }
     // Partially downloaded.
-    if (isModelPartiallyDownloaded(model = model)) {
+    else if (isModelPartiallyDownloaded(model = model)) {
       status = ModelDownloadStatusType.PARTIALLY_DOWNLOADED
-      val tmpFilePath =
-        model.getPath(context = context, fileName = "${model.downloadFileName}.$TMP_FILE_EXT")
-      val tmpFile = File(tmpFilePath)
+      val tmpFile = tmpDownloadFile(model)
       receivedBytes = tmpFile.length()
       totalBytes = model.totalBytes
       Log.d(TAG, "${model.name} is partially downloaded. $receivedBytes/$totalBytes")
-    }
-    // Fully downloaded.
-    else if (isModelDownloaded(model = model)) {
-      status = ModelDownloadStatusType.SUCCEEDED
-      Log.d(TAG, "${model.name} has been downloaded.")
     }
     // Not downloaded.
     else {
@@ -1367,21 +1686,32 @@ constructor(
   }
 
   /**
-   * Deletes files from the the model imports directory whose absolute paths start with a given
-   * prefix.
+   * Deletes an imported model file and its partial-download temp file from the imports
+   * directory.
+   *
+   * This used to delete every file whose absolute path started with the model file name as a
+   * prefix, so deleting "a.task" also deleted a different imported model named e.g.
+   * "a.task2.task", and an empty file name would have wiped the whole imports directory. Only
+   * the exact file and its exact ".$TMP_FILE_EXT" sibling are removed now, and the canonical
+   * path must stay directly inside the imports directory (a file name containing "../" from a
+   * stored/imported record must not delete files elsewhere).
    */
   private fun deleteFilesFromImportDir(fileName: String) {
+    if (fileName.isBlank()) return
     val dir = context.getExternalFilesDir(null) ?: return
+    val importsDir = File(dir, IMPORTS_DIR)
+    val importsCanonicalPath = importsDir.canonicalPath
 
-    val prefixAbsolutePath =
-      "${context.getExternalFilesDir(null)}${File.separator}$IMPORTS_DIR${File.separator}$fileName"
-    val filesToDelete =
-      File(dir, IMPORTS_DIR).listFiles { dirFile, name ->
-        File(dirFile, name).absolutePath.startsWith(prefixAbsolutePath)
-      } ?: arrayOf()
-    for (file in filesToDelete) {
-      Log.d(TAG, "Deleting file: ${file.name}")
-      file.delete()
+    for (name in listOf(fileName, "$fileName.$TMP_FILE_EXT")) {
+      val file = File(importsDir, name)
+      if (file.canonicalFile.parent != importsCanonicalPath) {
+        Log.w(TAG, "Refusing to delete file outside imports dir: $name")
+        continue
+      }
+      if (file.isFile) {
+        Log.d(TAG, "Deleting file: ${file.name}")
+        file.delete()
+      }
     }
   }
 
@@ -1397,23 +1727,33 @@ constructor(
     status: ModelInitializationStatusType,
     error: String = "",
   ) {
-    val curModelInstance = uiState.value.modelInitializationStatus.toMutableMap()
-    val initializedBackends = curModelInstance[model.name]?.initializedBackends ?: setOf()
     val backend =
       model.getStringConfigValue(key = ConfigKeys.ACCELERATOR, defaultValue = Accelerator.GPU.label)
-    val newInitializedBackends =
-      if (status == ModelInitializationStatusType.INITIALIZED) {
-        initializedBackends + backend
-      } else {
-        initializedBackends
-      }
-    curModelInstance[model.name] =
-      ModelInitializationStatus(
-        status = status,
-        error = error,
-        initializedBackends = newInitializedBackends,
+    // Compute inside update {} from the current state: initialize/cleanup
+    // run on Dispatchers.Default for different models concurrently, and a
+    // snapshot taken outside update {} lost the other model's status change
+    // (e.g. INITIALIZED reverted to NOT_INITIALIZED, so the next open tore
+    // down and re-created the engine).
+    _uiState.update { state ->
+      val initializedBackends =
+        state.modelInitializationStatus[model.name]?.initializedBackends ?: setOf()
+      val newInitializedBackends =
+        if (status == ModelInitializationStatusType.INITIALIZED) {
+          initializedBackends + backend
+        } else {
+          initializedBackends
+        }
+      state.copy(
+        modelInitializationStatus =
+          state.modelInitializationStatus +
+            (model.name to
+              ModelInitializationStatus(
+                status = status,
+                error = error,
+                initializedBackends = newInitializedBackends,
+              ))
       )
-    _uiState.update { it.copy(modelInitializationStatus = curModelInstance) }
+    }
   }
 
   fun isModelDownloaded(model: Model): Boolean {
@@ -1448,21 +1788,65 @@ constructor(
       } else {
         listOf(model.normalizedName, version, fileName).joinToString(File.separator)
       }
-    val downloadedFileExists =
-      fileName.isNotEmpty() &&
-        ((model.localModelFilePathOverride.isEmpty() &&
-          isFileInExternalFilesDir(modelRelativePath)) ||
-          (model.localModelFilePathOverride.isNotEmpty() &&
-            File(model.localModelFilePathOverride).exists()))
+    val downloadedFile =
+      when {
+        fileName.isEmpty() -> null
+        model.localModelFilePathOverride.isNotEmpty() -> File(model.localModelFilePathOverride)
+        externalFilesDir != null -> File(externalFilesDir, modelRelativePath)
+        else -> null
+      }
+    // Existence alone marked truncated/corrupt files as downloaded forever:
+    // initialization then failed natively and no re-download was offered.
+    // For the current version, require a plausible size and extra files.
+    // The size check uses a 90% floor, not exact equality: catalog sizes
+    // for the gated models are still rounded (only the public ones are
+    // pinned exactly), so an exact check would mark a healthy gated
+    // download as not downloaded.
+    val isCurrentVersion = version == model.version && fileName == model.downloadFileName
+    val downloadedFileOk =
+      downloadedFile != null &&
+        downloadedFile.isFile &&
+        downloadedFile.length() > 0L &&
+        (!isCurrentVersion ||
+          model.sizeInBytes <= 0 ||
+          model.isZip ||
+          downloadedFile.length() >= model.sizeInBytes * 9 / 10)
 
-    val unzippedDirectoryExists =
+    // Extra data files are part of the model; a missing one means the
+    // download never finished even if the main file is present.
+    val extraFilesOk =
+      model.imported ||
+        externalFilesDir == null ||
+        model.extraDataFiles.all { extra ->
+          val extraFile =
+            File(
+              externalFilesDir,
+              listOf(model.normalizedName, version, extra.downloadFileName)
+                .joinToString(File.separator),
+            )
+          extraFile.isFile &&
+            extraFile.length() > 0L &&
+            (!isCurrentVersion ||
+              extra.sizeInBytes <= 0 ||
+              extraFile.length() >= extra.sizeInBytes * 9 / 10)
+        }
+
+    // The unzip target dir is created before extraction starts, so its mere
+    // existence also matches a crashed/interrupted unzip. Require content.
+    val unzippedDirectoryOk =
       model.isZip &&
         model.unzipDir.isNotEmpty() &&
-        isFileInExternalFilesDir(
-          listOf(model.normalizedName, version, model.unzipDir).joinToString(File.separator)
-        )
+        externalFilesDir != null &&
+        File(
+            externalFilesDir,
+            listOf(model.normalizedName, version, model.unzipDir).joinToString(File.separator),
+          )
+          .let { dir ->
+            dir.isDirectory &&
+              dir.walkTopDown().any { it.isFile && it.length() > 0L }
+          }
 
-    return downloadedFileExists || unzippedDirectoryExists
+    return (downloadedFileOk || unzippedDirectoryOk) && extraFilesOk
   }
 }
 

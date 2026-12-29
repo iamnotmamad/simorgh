@@ -145,11 +145,13 @@ private fun getMessageLayoutConfig(
       modifier = modifier.fillMaxWidth()
       userLabel = "Benchmark"
       rightSideLabel =
-        if (message.isWarmingUp()) {
-          "${message.warmupCurrent}/${message.warmupTotal}"
-        } else {
-          "${message.iterationCurrent}/${message.iterationTotal}"
-        }
+        benchmarkProgressLabel(
+          isWarmingUp = message.isWarmingUp(),
+          warmupCurrent = message.warmupCurrent,
+          warmupTotal = message.warmupTotal,
+          iterationCurrent = message.iterationCurrent,
+          iterationTotal = message.iterationTotal,
+        )
     }
 
     is ChatMessageBenchmarkLlmResult -> {
@@ -166,7 +168,7 @@ private fun getMessageLayoutConfig(
       if (message.bitmaps.isNotEmpty()) {
         modifier = modifier.width(200.dp)
       }
-      rightSideLabel = "${imageHistoryCurIndex + 1}/${message.totalIterations}"
+      rightSideLabel = imageHistoryLabel(imageHistoryCurIndex, message.totalIterations)
     }
   }
 
@@ -240,4 +242,20 @@ private fun getMessageLayoutConfig(
 //   }
 // }
 
+internal fun benchmarkProgressLabel(
+  isWarmingUp: Boolean,
+  warmupCurrent: Int,
+  warmupTotal: Int,
+  iterationCurrent: Int,
+  iterationTotal: Int,
+): String {
+  return if (isWarmingUp) {
+    "$warmupCurrent/$warmupTotal"
+  } else {
+    "$iterationCurrent/$iterationTotal"
+  }
+}
 
+internal fun imageHistoryLabel(currentIndex: Int, totalIterations: Int): String {
+  return "${currentIndex + 1}/$totalIterations"
+}

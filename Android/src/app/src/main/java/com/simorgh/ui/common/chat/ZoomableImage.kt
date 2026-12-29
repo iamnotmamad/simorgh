@@ -82,9 +82,16 @@ fun ZoomableImage(
               scale.floatValue *= event.calculateZoom()
               scale.floatValue = max(min(scale.floatValue, maxScale), minScale)
               coroutineScope.launch { pagerState?.setScrolling(false) }
-              val offset = event.calculatePan()
-              offsetX.floatValue += offset.x
-              offsetY.floatValue += offset.y
+              if (scale.floatValue <= minScale) {
+                // Not zoomed in: this drag belongs to the pager, so it must
+                // not displace the image; zooming back out recenters it.
+                offsetX.floatValue = 0f
+                offsetY.floatValue = 0f
+              } else {
+                val offset = event.calculatePan()
+                offsetX.floatValue += offset.x
+                offsetY.floatValue += offset.y
+              }
 
               // Consume the event so the parent Pager does not receive it
               if (twoFingerOnly) {

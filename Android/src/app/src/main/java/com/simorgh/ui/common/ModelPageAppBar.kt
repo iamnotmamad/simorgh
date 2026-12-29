@@ -160,15 +160,31 @@ fun ModelPageAppBar(
     if (!task.allowCapability(ModelCapability.LLM_THINKING, model)) {
       modelConfigs.removeIf { it.key == ConfigKeys.ENABLE_THINKING }
     }
-    var supportsSpeculativeDecoding = false
-    // Check if the model file supports speculative decoding.
-    try {
-      com.google.ai.edge.litertlm.Capabilities(model.getPath(context)).use {
-        supportsSpeculativeDecoding = it.hasSpeculativeDecodingSupport()
+    // Check if the model file supports speculative decoding. This opens the
+    // (potentially multi-GB) model file, so it must not run on every
+    // recomposition while the dialog is open -- any uiState emission (download
+    // progress, init status) re-ran it on the main thread and janked the
+    // dialog. remember() runs it once per dialog opening, and only when the
+    // speculative-decoding config is actually present on a LiteRT model
+    // (for AICore getPath() is not a real file and the check always threw).
+    val supportsSpeculativeDecoding =
+      remember(model.name, model.version, model.downloadFileName) {
+        if (
+          model.runtimeType == RuntimeType.AICORE ||
+            model.configs.none { it.key == ConfigKeys.ENABLE_SPECULATIVE_DECODING }
+        ) {
+          false
+        } else {
+          try {
+            com.google.ai.edge.litertlm.Capabilities(model.getPath(context)).use {
+              it.hasSpeculativeDecodingSupport()
+            }
+          } catch (e: Throwable) {
+            // Ignore exceptions and assume not supported.
+            false
+          }
+        }
       }
-    } catch (e: Throwable) {
-      // Ignore exceptions and assume not supported.
-    }
     if (
       !supportsSpeculativeDecoding ||
         !task.allowCapability(ModelCapability.SPECULATIVE_DECODING, model)

@@ -29,8 +29,22 @@
             params = {};
           }
 
-          const topic = params.topic || "Unknown";
-          const lang = params.lang || "en";
+          // A missing topic used to fall back to searching "Unknown" and a
+          // non-string was coerced by URLSearchParams ("[object Object]",
+          // "123"), so the card was built from an article nobody asked for
+          // and reported as a successful lookup. Reject it so the model
+          // retries with the real topic.
+          if (!params || typeof params.topic !== "string" || params.topic.trim() === "") {
+            return JSON.stringify({ error: "Parameter 'topic' is required and must be a non-empty string." });
+          }
+          const topic = params.topic.trim();
+          // lang is model-generated and interpolated into the request host;
+          // only a plain language tag may reach the URL, anything else (e.g.
+          // "x@evil.example/") would redirect the fetch to an arbitrary host.
+          const lang =
+            typeof params.lang === "string" && /^[a-z]{2,12}(-[a-z]{2,12})*$/i.test(params.lang)
+              ? params.lang.toLowerCase()
+              : "en";
           const baseUrl = `https://${lang}.wikipedia.org/w/api.php`;
           const searchParams = new URLSearchParams({
             action: "query",
@@ -52,6 +66,16 @@
           }
           const pages = searchData.query.pages;
           const page = pages[Object.keys(pages)[0]];
+
+          // A matched page can still carry no usable text: a missing page
+          // (pageid -1) or a stub with an empty extract. Returning just the
+          // title as a successful result left the model to invent the
+          // "fact" for the card from the title alone, so report the same
+          // 'Not found' as an empty search instead.
+          if (!page || typeof page.extract !== "string" || page.extract.trim() === "") {
+            console.warn("[learn-something-new/query.html] Wikipedia page had no extract text. Yielding 'Not found'.");
+            return JSON.stringify({ result: "Not found" });
+          }
 
           const responsePayload = JSON.stringify({
             result: JSON.stringify({

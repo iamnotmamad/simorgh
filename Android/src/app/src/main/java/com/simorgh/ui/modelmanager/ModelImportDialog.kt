@@ -83,10 +83,14 @@ import com.simorgh.ui.common.ensureValidFileName
 import com.simorgh.ui.common.humanReadableSize
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -160,18 +164,33 @@ fun ModelImportDialog(
   LaunchedEffect(uri) {
     if (uri.scheme == "http" || uri.scheme == "https") {
       kotlinx.coroutines.withContext(Dispatchers.IO) {
-        try {
-          // Get the file size from the download url.
-          val downloadUrl = getDownloadUrl(uri)
-          val connection = java.net.URL(downloadUrl).openConnection()
-          connection.connect()
-          val size = connection.contentLengthLong
-          if (size > 0) {
-            fileSize = size
+        // Get the file size from the download url. Headers only: the old
+        // probe had no timeouts (a half-open connection hung this IO work
+        // forever) and then opened the input stream just to close it,
+        // which starts downloading the model body -- potentially gigabytes
+        // on a metered connection -- for a size check. HEAD first, with a
+        // headers-only GET fallback for servers that reject HEAD or omit
+        // Content-Length on it; disconnect() without reading the body.
+        val downloadUrl = getDownloadUrl(uri)
+        for (method in listOf("HEAD", "GET")) {
+          var connection: HttpURLConnection? = null
+          try {
+            connection = URL(downloadUrl).openConnection() as HttpURLConnection
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+            connection.requestMethod = method
+            connection.instanceFollowRedirects = true
+            val code = connection.responseCode
+            val size = connection.contentLengthLong
+            if (code in 200..299 && size > 0) {
+              fileSize = size
+              break
+            }
+          } catch (e: Exception) {
+            e.printStackTrace()
+          } finally {
+            connection?.disconnect()
           }
-          connection.getInputStream().close()
-        } catch (e: Exception) {
-          e.printStackTrace()
         }
       }
     }
@@ -310,6 +329,11 @@ fun ModelImportDialog(
                   )
                     as String)
                   .split(",")
+                  .map { it.trim() }
+                  .filter { it.isNotEmpty() }
+                  // Removing every accelerator in the dialog used to store
+                  // [""] and crash later on accelerators[0].
+                  .ifEmpty { listOf(SUPPORTED_ACCELERATORS[0].label) }
               val defaultMaxTokens =
                 convertValueToTargetType(
                   value = values.get(ConfigKeys.DEFAULT_MAX_TOKENS.label) ?: DEFAULT_MAX_TOKEN.toFloat(),
@@ -520,17 +544,37 @@ private fun importModel(
       importsDir.mkdirs()
     }
 
-    // Import by copying the file over.
+    // Import by copying the file over. Copy into a temp file first and only
+    // move it over the destination on success, so a failed import cannot
+    // truncate a previously imported model with the same name, and an
+    // unreadable source cannot be registered as an empty "successful" model.
     val outputFile = File(context.getExternalFilesDir(null), "$IMPORTS_DIR/$fileName")
-    val outputStream = FileOutputStream(outputFile)
+    // Unique tmp name per attempt: rotating the phone during a multi-GB
+    // import cancels this coroutine and starts a fresh one, and both used to
+    // write the same "$fileName.tmp" -- the cancelled copy kept running
+    // (blocking IO ignores cancellation), interleaved its bytes with the new
+    // attempt's, and both called onDone, registering the model twice.
+    val tmpFile =
+      File(
+        context.getExternalFilesDir(null),
+        "$IMPORTS_DIR/$fileName.${java.util.UUID.randomUUID()}.tmp",
+      )
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     var bytesRead: Int
     var lastSetProgressTs: Long = 0
     var importedBytes = 0L
     val inputStream = context.contentResolver.openInputStream(uri)
+    if (inputStream == null) {
+      onError("Could not open the selected file")
+      return@launch
+    }
+    var outputStream: FileOutputStream? = null
     try {
-      if (inputStream != null) {
+      outputStream = FileOutputStream(tmpFile)
+      run {
         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+          // Blocking IO does not stop on cancellation by itself.
+          ensureActive()
           outputStream.write(buffer, 0, bytesRead)
           importedBytes += bytesRead
 
@@ -545,13 +589,55 @@ private fun importModel(
           }
         }
       }
+    } catch (e: CancellationException) {
+      // The dialog went away (rotation/dismiss) and a fresh attempt may
+      // already be running; clean up only this attempt's tmp file and do
+      // not report an error or success for the dead attempt.
+      tmpFile.delete()
+      throw e
     } catch (e: Exception) {
       e.printStackTrace()
+      tmpFile.delete()
       onError(e.message ?: "Failed to import")
       return@launch
     } finally {
-      inputStream?.close()
-      outputStream.close()
+      inputStream.close()
+      outputStream?.close()
+    }
+    // An empty source file copied "successfully" and was registered as a
+    // model that can never load. Reject it here, on the copied byte count
+    // rather than fileSize: providers that do not report a size give
+    // fileSize == 0 for perfectly good files too.
+    if (importedBytes == 0L) {
+      tmpFile.delete()
+      onError("Imported file is empty")
+      return@launch
+    }
+    if (fileSize > 0 && importedBytes != fileSize) {
+      tmpFile.delete()
+      onError("Imported file is incomplete: $importedBytes of $fileSize bytes")
+      return@launch
+    }
+    // Cancellation can land after the copy finished (rotation/dismiss in
+    // that window): the first ensureActive used to throw with the full-size
+    // tmp file left behind forever, and the second one -- after the rename
+    // -- threw before onDone, leaving a complete model file on disk that
+    // was never registered. Clean up this attempt's tmp on cancel, and
+    // once renamed, always report success: the file is in place, and a
+    // fresh attempt registering the same model is harmless.
+    try {
+      ensureActive()
+    } catch (e: CancellationException) {
+      tmpFile.delete()
+      throw e
+    }
+    if (outputFile.exists()) {
+      outputFile.delete()
+    }
+    if (!tmpFile.renameTo(outputFile)) {
+      tmpFile.delete()
+      onError("Could not move imported file into place")
+      return@launch
     }
     Log.d(TAG, "import done")
     onProgress(1f)
@@ -572,11 +658,18 @@ private fun getFileSizeAndDisplayNameFromUri(context: Context, uri: Uri): Pair<L
       .query(uri, arrayOf(OpenableColumns.SIZE, OpenableColumns.DISPLAY_NAME), null, null, null)
       ?.use { cursor ->
         if (cursor.moveToFirst()) {
-          val sizeIndex = cursor.getColumnIndexOrThrow(OpenableColumns.SIZE)
-          fileSize = cursor.getLong(sizeIndex)
-
-          val nameIndex = cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)
-          displayName = cursor.getString(nameIndex)
+          // Providers may omit a column or return a null DISPLAY_NAME /
+          // negative SIZE (unknown). getColumnIndexOrThrow used to discard
+          // both values, a null name crashed ensureValidFileName, and a
+          // negative size leaked into the progress and size label.
+          val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+          if (sizeIndex != -1) {
+            fileSize = cursor.getLong(sizeIndex).coerceAtLeast(0L)
+          }
+          val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (nameIndex != -1) {
+            displayName = cursor.getString(nameIndex) ?: ""
+          }
         }
       }
   } catch (e: Exception) {
