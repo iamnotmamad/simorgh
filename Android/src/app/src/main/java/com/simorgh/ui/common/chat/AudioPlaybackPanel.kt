@@ -138,6 +138,15 @@ internal fun shouldUpdatePlaybackProgress(currentMs: Long, lastUpdateMs: Long): 
   return currentMs - lastUpdateMs > 30
 }
 
+internal fun audioTotalFrames(rawDataSize: Int): Int {
+  // For PCM 16-bit Mono
+  return rawDataSize / 2
+}
+
+internal fun isAudioPlaybackFinished(currentFrames: Int, totalFrames: Int): Boolean {
+  return currentFrames >= totalFrames
+}
+
 internal fun waveformBarHeightPx(level: Float, canvasHeightPx: Float): Float {
   if (canvasHeightPx.isNaN() || canvasHeightPx <= 0f) return 0f
   val safeLevel = if (level.isNaN() || level < 0f) 0f else level
@@ -382,8 +391,7 @@ private suspend fun playAudio(
           .setBufferSizeInBytes(audioData.size)
           .build()
 
-      val bytesPerFrame = 2 // For PCM 16-bit Mono
-      val totalFrames = audioData.size / bytesPerFrame
+      val totalFrames = audioTotalFrames(audioData.size)
 
       audioTrackState.value = audioTrack
       audioTrack.write(audioData, 0, audioData.size)
@@ -394,7 +402,7 @@ private suspend fun playAudio(
       // progress callback was throttled, not the loop itself.
       while (isActive && isCurrent() && audioTrack.playState == AudioTrack.PLAYSTATE_PLAYING) {
         val currentFrames = audioTrack.playbackHeadPosition
-        if (currentFrames >= totalFrames) {
+        if (isAudioPlaybackFinished(currentFrames, totalFrames)) {
           break // Exit loop when playback is done
         }
         val progress = audioPlaybackProgress(currentFrames, totalFrames)
