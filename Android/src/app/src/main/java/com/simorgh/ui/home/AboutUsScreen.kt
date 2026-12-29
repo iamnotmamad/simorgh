@@ -210,11 +210,42 @@ fun AboutUsScreen(onBack: () -> Unit) {
                             runCatching { context.startActivity(intent) }
                         }
                     ) {
-                        androidx.compose.foundation.Image(
+                        Icon(
                             painter = painterResource(R.drawable.ic_social_instagram),
                             contentDescription = "Instagram",
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SocialIconButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/persiabot_org"))
+                            runCatching { context.startActivity(intent) }
+                        }
+                    ) {
+                        Text("تلگرام", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                    SocialIconButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/iamnotmamad/simorgh"))
+                            runCatching { context.startActivity(intent) }
+                        }
+                    ) {
+                        Text("GitHub", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                    SocialIconButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://persiabot.pages.dev"))
+                            runCatching { context.startActivity(intent) }
+                        }
+                    ) {
+                        Text("سایت", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     }
                 }
             }

@@ -294,6 +294,11 @@ object LlmChatModelHelper : LlmModelHelper {
       } catch (e: Throwable) {
           Log.w(TAG, "ExperimentalFlags.enableConversationConstrainedDecoding not found")
       }
+      // LiteRT-LM allows only one session at a time: close the old
+      // conversation before creating the new one, otherwise creation
+      // fails with FAILED_PRECONDITION "A session already exists".
+      try { oldConversation.cancelProcess() } catch (_: Throwable) {}
+      try { oldConversation.close() } catch (_: Throwable) {}
       val newConversation =
         engine.createConversation(
           ConversationConfig(
@@ -326,12 +331,6 @@ object LlmChatModelHelper : LlmModelHelper {
           // Ignore
       }
       instance.conversation = newConversation
-      // Close the old conversation only after the new one exists and is
-      // installed; closing first left the instance pointing at a closed
-      // conversation whenever creation failed.
-      try {
-        oldConversation.close()
-      } catch (_: Throwable) {}
 
       Log.d(TAG, "Resetting done")
     } catch (e: Throwable) {
