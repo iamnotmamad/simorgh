@@ -54,6 +54,36 @@ private const val BAR_WIDTH = 2
 private const val MIN_BAR_COUNT = 16
 private const val MAX_BAR_COUNT = 48
 
+internal fun waveformBarCount(durationInSeconds: Double, maxDurationSeconds: Int): Int {
+  if (durationInSeconds.isNaN() || durationInSeconds <= 0.0 || maxDurationSeconds <= 0) {
+    return MIN_BAR_COUNT
+  }
+  val f = durationInSeconds / maxDurationSeconds
+  // Clamp to the designed range: a restored clip longer than the
+  // recording cap (or with a tiny stored sample rate) produced
+  // millions of bars -- an equally huge amplitude list and canvas
+  // width -- and OOM/crashed when the history was opened.
+  return ((MAX_BAR_COUNT - MIN_BAR_COUNT) * f + MIN_BAR_COUNT)
+    .toInt()
+    .coerceIn(MIN_BAR_COUNT, MAX_BAR_COUNT)
+}
+
+internal fun audioClipDurationSeconds(audioByteCount: Int, sampleRate: Int): Double {
+  if (audioByteCount <= 0 || sampleRate <= 0) return 0.0
+  // PCM 16-bit
+  val bytesPerSample = 2
+  val bytesPerFrame = bytesPerSample * 1 // mono
+  val totalFrames = audioByteCount.toDouble() / bytesPerFrame
+  // A non-positive rate (corrupt restored clip) made the duration
+  // Infinity; the play button already refuses such clips.
+  return totalFrames / sampleRate
+}
+
+internal fun waveformWidthDp(barCount: Int): Int {
+  if (barCount <= 0) return 0
+  return barCount * BAR_WIDTH + (barCount - 1) * BAR_SPACE
+}
+
 /**
  * A Composable that displays an audio playback panel, including play/stop controls, a waveform
  * visualization, and the duration of the audio clip.
@@ -75,24 +105,11 @@ fun AudioPlaybackPanel(
   val playbackGeneration = remember { mutableStateOf(0) }
   val durationInSeconds =
     remember(audioData, sampleRate) {
-      // PCM 16-bit
-      val bytesPerSample = 2
-      val bytesPerFrame = bytesPerSample * 1 // mono
-      val totalFrames = audioData.size.toDouble() / bytesPerFrame
-      // A non-positive rate (corrupt restored clip) made the duration
-      // Infinity; the play button already refuses such clips.
-      if (sampleRate > 0) totalFrames / sampleRate else 0.0
+      audioClipDurationSeconds(audioData.size, sampleRate)
     }
   val barCount =
     remember(durationInSeconds) {
-      val f = durationInSeconds / MAX_AUDIO_CLIP_DURATION_SEC
-      // Clamp to the designed range: a restored clip longer than the
-      // recording cap (or with a tiny stored sample rate) produced
-      // millions of bars -- an equally huge amplitude list and canvas
-      // width -- and OOM/crashed when the history was opened.
-      ((MAX_BAR_COUNT - MIN_BAR_COUNT) * f + MIN_BAR_COUNT)
-        .toInt()
-        .coerceIn(MIN_BAR_COUNT, MAX_BAR_COUNT)
+      waveformBarCount(durationInSeconds, MAX_AUDIO_CLIP_DURATION_SEC)
     }
   val amplitudeLevels =
     remember(audioData, barCount) {
@@ -189,7 +206,7 @@ fun AudioPlaybackPanel(
       amplitudeLevels = amplitudeLevels,
       progress = playbackProgress,
       modifier =
-        Modifier.width((barCount * BAR_WIDTH + (barCount - 1) * BAR_SPACE).dp).height(24.dp),
+        Modifier.width(waveformWidthDp(barCount).dp).height(24.dp),
       onDarkBg = onDarkBg,
     )
 

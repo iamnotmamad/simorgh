@@ -54,7 +54,7 @@ fun MessageBodyConfigUpdate(message: ChatMessageConfigValuesChange) {
     remember(message) {
       val oldValues = message.oldValues
       val newValues = message.newValues
-      val commonKeys = oldValues.keys.intersect(newValues.keys)
+      val commonKeys = commonConfigKeys(oldValues.keys, newValues.keys)
       commonKeys.mapNotNull { key ->
         val config =
           message.model.configs.firstOrNull { it.key.label == key } ?: return@mapNotNull null
@@ -138,6 +138,10 @@ fun MessageBodyConfigUpdate(message: ChatMessageConfigValuesChange) {
       }
     }
   }
+}
+
+internal fun commonConfigKeys(oldKeys: Set<String>, newKeys: Set<String>): List<String> {
+  return oldKeys.filter { key -> key in newKeys }
 }
 
 

@@ -42,10 +42,7 @@ fun ModelDownloadStatusInfoPanel(
   // respective conditions remain true. This prevents UI flickering and provides a smoother
   // user experience.
   val curStatus = modelManagerUiState.modelDownloadStatus[model.name]
-  val downloading =
-    curStatus?.status == ModelDownloadStatusType.IN_PROGRESS ||
-      curStatus?.status == ModelDownloadStatusType.PARTIALLY_DOWNLOADED ||
-      curStatus?.status == ModelDownloadStatusType.UNZIPPING
+  val downloading = isModelDownloadingStatus(curStatus?.status)
 
   Column(
     modifier = Modifier.fillMaxSize(),
@@ -109,4 +106,8 @@ fun ModelDownloadStatusInfoPanel(
   }
 }
 
-
+internal fun isModelDownloadingStatus(status: ModelDownloadStatusType?): Boolean {
+  return status == ModelDownloadStatusType.IN_PROGRESS ||
+    status == ModelDownloadStatusType.PARTIALLY_DOWNLOADED ||
+    status == ModelDownloadStatusType.UNZIPPING
+}

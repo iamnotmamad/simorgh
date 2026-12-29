@@ -107,10 +107,11 @@ fun ModelDownloadingAnimation(
           }
 
           curDownloadProgress =
-            curDownloadStatus.receivedBytes.toFloat() / curDownloadStatus.totalBytes.toFloat()
-          if (curDownloadProgress.isNaN()) {
-            curDownloadProgress = 0f
-          }
+            modelDownloadProgress(
+              receivedBytes = curDownloadStatus.receivedBytes,
+              totalBytes = curDownloadStatus.totalBytes,
+              fallbackTotalBytes = model.totalBytes,
+            )
         }
         // Status for unzipping.
         else if (curDownloadStatus.status == ModelDownloadStatusType.UNZIPPING) {
@@ -127,6 +128,16 @@ fun ModelDownloadingAnimation(
       }
     }
   }
+}
+
+internal fun modelDownloadProgress(
+  receivedBytes: Long,
+  totalBytes: Long,
+  fallbackTotalBytes: Long,
+): Float {
+  val effectiveTotalBytes = if (totalBytes > 0L) totalBytes else fallbackTotalBytes
+  if (effectiveTotalBytes <= 0L) return 0f
+  return (receivedBytes.toFloat() / effectiveTotalBytes.toFloat()).coerceIn(0f, 1f)
 }
 
 
