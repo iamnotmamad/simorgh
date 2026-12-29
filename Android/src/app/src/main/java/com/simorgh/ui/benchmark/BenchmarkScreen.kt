@@ -74,7 +74,7 @@ import com.simorgh.data.convertValueToTargetType
 import com.simorgh.firebaseAnalytics
 import com.simorgh.ui.common.ConfigEditorsPanel
 import com.simorgh.ui.common.SMALL_BUTTON_CONTENT_PADDING
-import com.simorgh.ui.modelmanager.ModelDownloadStatusType
+import com.simorgh.data.ModelDownloadStatusType
 import com.simorgh.ui.modelmanager.ModelManagerViewModel
 import com.simorgh.ui.theme.customColors
 import kotlinx.coroutines.flow.distinctUntilChanged
