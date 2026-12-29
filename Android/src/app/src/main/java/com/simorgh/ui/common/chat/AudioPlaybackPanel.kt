@@ -84,6 +84,13 @@ internal fun waveformWidthDp(barCount: Int): Int {
   return barCount * BAR_WIDTH + (barCount - 1) * BAR_SPACE
 }
 
+internal fun waveformBarHeightPx(level: Float, canvasHeightPx: Float): Float {
+  if (canvasHeightPx.isNaN() || canvasHeightPx <= 0f) return 0f
+  val safeLevel = if (level.isNaN() || level < 0f) 0f else level
+  val minimumHeight = if (canvasHeightPx < 1.5f) canvasHeightPx else 1.5f
+  return (safeLevel * canvasHeightPx).coerceIn(minimumHeight, canvasHeightPx)
+}
+
 /**
  * A Composable that displays an audio playback panel, including play/stop controls, a waveform
  * visualization, and the duration of the audio clip.
@@ -243,7 +250,7 @@ private fun AmplitudeBarGraph(
 
       // 2. Draw the bars in grey.
       amplitudeLevels.forEachIndexed { index, level ->
-        val barHeight = (level * size.height).coerceAtLeast(1.5f)
+        val barHeight = waveformBarHeightPx(level, size.height)
         val left = index * (barWidth + BAR_SPACE.dp.toPx())
         drawRoundRect(
           color = barColor,
