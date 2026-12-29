@@ -540,18 +540,18 @@ private fun QuickRunCard(
 ) {
   val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   Card(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).shadow(8.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black),
-    shape = RoundedCornerShape(28.dp),
-    colors = CardDefaults.cardColors(containerColor = SimorghOrange),
-    border = BorderStroke(2.dp, getCartoonOutlineColor())
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+    shape = RoundedCornerShape(24.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
   ) {
-    Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-      CartoonParticles(modifier = Modifier.matchParentSize(), color = Color.White.copy(alpha = 0.2f))
+    Box(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
       
       Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
-        Surface(color = MaterialTheme.colorScheme.surface, shape = CircleShape, border = BorderStroke(1.5.dp, getCartoonOutlineColor())) {
+        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
           Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(R.string.onboarding_smart_run), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Black)
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(SimorghOrange))
+            Text(stringResource(R.string.onboarding_smart_run), style = MaterialTheme.typography.labelLarge, fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(16.dp), tint = SimorghOrange)
           }
         }
