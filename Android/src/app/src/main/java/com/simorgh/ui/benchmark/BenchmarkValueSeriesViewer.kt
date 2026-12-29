@@ -81,9 +81,15 @@ fun BenchmarkValueSeriesViewer(title: String, valueSeries: ValueSeries, onDismis
           val verticalPaddingFactor = 0.2f
           val min = valueSeries.min
           val max = valueSeries.max
+          // A single run (or identical values) gives range 0, which made
+          // scaledYRange 0 and every point's y NaN: the chart drew nothing
+          // and tapping it reported NaN. Pad flat series around the value.
           val range = max - min
-          val effectiveMin = min - (range * verticalPaddingFactor)
-          val effectiveMax = max + (range * verticalPaddingFactor)
+          val pad =
+            if (range > 0) range * verticalPaddingFactor
+            else maxOf(kotlin.math.abs(max) * 0.1, 0.5)
+          val effectiveMin = min - pad
+          val effectiveMax = max + pad
           val scaledYRange = effectiveMax - effectiveMin
           Canvas(
             modifier =

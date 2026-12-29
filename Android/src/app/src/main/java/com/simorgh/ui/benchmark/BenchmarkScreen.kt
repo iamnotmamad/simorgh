@@ -74,8 +74,11 @@ import com.simorgh.data.convertValueToTargetType
 import com.simorgh.firebaseAnalytics
 import com.simorgh.ui.common.ConfigEditorsPanel
 import com.simorgh.ui.common.SMALL_BUTTON_CONTENT_PADDING
+import com.simorgh.ui.modelmanager.ModelDownloadStatusType
 import com.simorgh.ui.modelmanager.ModelManagerViewModel
 import com.simorgh.ui.theme.customColors
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private val SimorghOrange = Color(0xFFFF6D00)
 
@@ -92,9 +95,26 @@ fun BenchmarkScreen(
   val uiState by viewModel.uiState.collectAsState()
   var enableBackButton by remember { mutableStateOf(true) }
   var showRunBenchmarkConfirmationDialog by remember { mutableStateOf(false) }
-  val downloadedLlmModelNames = remember {
-    modelManagerViewModel.getAllDownloadedModels().filter { it.isLlm }.map { it.name }
-  }
+  // Recompute when the set of downloaded models changes: a download that
+  // finishes in the background while this screen is open used to leave the
+  // picker missing the new model until the screen was re-entered. Keying on
+  // the succeeded-name set (not the whole status map) avoids recomposing on
+  // every download-progress update.
+  val downloadedModelNames by
+    remember(modelManagerViewModel) {
+        modelManagerViewModel.uiState
+          .map { state ->
+            state.modelDownloadStatus
+              .filterValues { it.status == ModelDownloadStatusType.SUCCEEDED }
+              .keys
+          }
+          .distinctUntilChanged()
+      }
+      .collectAsState(initial = emptySet())
+  val downloadedLlmModelNames =
+    remember(downloadedModelNames) {
+      modelManagerViewModel.getAllDownloadedModels().filter { it.isLlm }.map { it.name }
+    }
   var selectedModelName by remember { mutableStateOf(initialModel.name) }
   var selectedModel by
     remember(selectedModelName) {
@@ -113,11 +133,15 @@ fun BenchmarkScreen(
           )
         )
         add(
+          // An imported model can carry a small max-token value (the import
+          // slider goes down to 100, older records may hold 0); a default of
+          // 256 above sliderMax, or sliderMax below sliderMin, makes the
+          // Compose Slider throw and crashes the benchmark screen.
           NumberSliderConfig(
             key = ConfigKeys.PREFILL_TOKENS,
             sliderMin = 16f,
-            sliderMax = selectedModel.llmMaxToken.toFloat(),
-            defaultValue = 256f,
+            sliderMax = maxOf(16f, selectedModel.llmMaxToken.toFloat()),
+            defaultValue = minOf(256f, maxOf(16f, selectedModel.llmMaxToken.toFloat())),
             valueType = ValueType.INT,
           )
         )
@@ -354,12 +378,12 @@ fun BenchmarkScreen(
   }
 }
 
-private fun getStringConfigValue(values: Map<String, Any>, key: ConfigKey): String {
+internal fun getStringConfigValue(values: Map<String, Any>, key: ConfigKey): String {
   return convertValueToTargetType(value = values.get(key.label) ?: "", valueType = ValueType.STRING)
     as String
 }
 
-private fun getIntConfigValue(values: Map<String, Any>, key: ConfigKey): Int {
+internal fun getIntConfigValue(values: Map<String, Any>, key: ConfigKey): Int {
   return convertValueToTargetType(value = values.get(key.label) ?: 0, valueType = ValueType.INT)
     as Int
 }

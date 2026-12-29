@@ -4,7 +4,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -31,7 +34,19 @@ fun MarkdownText(
   val fontSize =
     if (smallFontSize) MaterialTheme.typography.bodyMedium.fontSize
     else MaterialTheme.typography.bodyLarge.fontSize
-  CompositionLocalProvider {
+  // Markdown links come from model/skill output and the rich-text library
+  // opens them through LocalUriHandler directly: a scheme-less link crashed
+  // openUri and file://intent:// links reached ACTION_VIEW unchecked.
+  val uriHandler = LocalUriHandler.current
+  val safeUriHandler =
+    remember(uriHandler) {
+      object : UriHandler {
+        override fun openUri(uri: String) {
+          uriHandler.openUriSafely(uri)
+        }
+      }
+    }
+  CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
     ProvideTextStyle(
       value =
         TextStyle(

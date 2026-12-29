@@ -68,7 +68,11 @@ cd Android/src
 
 </div>
 
-تست واحدی در پروژه وجود ندارد؛ بنابراین موفقیت فرایند ساخت، معیار اصلی صحت تغییرات به شمار می‌رود.
+تست‌های واحد JVM در مسیر `Android/src/app/src/test/java/com/simorgh/` قرار دارند. برای اجرای تست‌ها همراه با ساخت نسخه دیباگ، از پوشه `Android/src` این دستور را اجرا کنید:
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
 
 ### امضای نسخهٔ انتشار
 

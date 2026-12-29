@@ -10,6 +10,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.simorgh.ui.common.getCartoonOutlineColor
@@ -34,6 +37,7 @@ import com.simorgh.data.ModelDownloadStatusType
 import com.simorgh.data.Task
 import com.simorgh.ui.common.modelitem.ModelItem
 import com.simorgh.ui.modelmanager.ModelManagerViewModel
+import com.simorgh.ui.common.deviceMemoryInGb
 import com.simorgh.ui.common.humanReadableSize
 import kotlinx.coroutines.delay
 import java.util.*
@@ -47,9 +51,22 @@ fun OnboardingScreen(
   onFinish: () -> Unit,
   onStartChat: (Task, Model) -> Unit
 ) {
-  var currentStage by remember { mutableStateOf(OnboardingStage.WELCOME) }
-  val selectedOptions = remember { mutableStateListOf<OnboardingOption>() }
-  var recommendedModel by remember { mutableStateOf<Model?>(null) }
+  // Saveable, not just remember: rotating the phone (or process death) recreated the
+  // composition and reset onboarding to the welcome stage, losing the user's choices.
+  // Stage/options/model are stored by name and restored defensively (unknown names from
+  // an older app version are dropped instead of crashing).
+  var currentStageName by rememberSaveable { mutableStateOf(OnboardingStage.WELCOME.name) }
+  val currentStage = onboardingStageFromName(currentStageName)
+  val selectedOptions =
+    rememberSaveable(saver = onboardingOptionsSaver) { mutableStateListOf<OnboardingOption>() }
+  var recommendedModelName by rememberSaveable { mutableStateOf<String?>(null) }
+  val uiState by modelManagerViewModel.uiState.collectAsState()
+  // The recommended model always comes from the ViewModel's task list, so it can be
+  // re-derived by name after recreation instead of being lost with the composition.
+  val recommendedModel =
+    recommendedModelName?.let { name ->
+      uiState.tasks.firstNotNullOfOrNull { task -> task.models.find { it.name == name } }
+    }
   var isInstalling by remember { mutableStateOf(false) }
 
   Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -61,12 +78,12 @@ fun OnboardingScreen(
       label = "OnboardingStage"
     ) { stage ->
       when (stage) {
-        OnboardingStage.WELCOME -> WelcomeStage(onNext = { currentStage = OnboardingStage.PERSONALIZATION })
+        OnboardingStage.WELCOME -> WelcomeStage(onNext = { currentStageName = OnboardingStage.PERSONALIZATION.name })
         OnboardingStage.PERSONALIZATION -> PersonalizationStage(
           onNext = { options ->
             selectedOptions.clear()
             selectedOptions.addAll(options)
-            currentStage = OnboardingStage.ANALYSIS
+            currentStageName = OnboardingStage.ANALYSIS.name
           },
           onSkip = {
             modelManagerViewModel.dataStoreRepository.setOnboardingCompleted(true)
@@ -77,8 +94,8 @@ fun OnboardingScreen(
           modelManagerViewModel = modelManagerViewModel,
           selectedOptions = selectedOptions,
           onFinished = { model ->
-            recommendedModel = model
-            currentStage = OnboardingStage.RECOMMENDATION
+            recommendedModelName = model?.name
+            currentStageName = OnboardingStage.RECOMMENDATION.name
           }
         )
         OnboardingStage.RECOMMENDATION -> RecommendationStage(
@@ -118,6 +135,20 @@ enum class OnboardingOption(val tag: String, val labelRes: Int) {
   SPEED("lightweight", R.string.onboarding_speed_and_lightness),
   MULTIMODAL("vision", R.string.onboarding_multimodal)
 }
+
+internal fun onboardingStageFromName(name: String?): OnboardingStage =
+  OnboardingStage.values().firstOrNull { it.name == name } ?: OnboardingStage.WELCOME
+
+internal fun onboardingOptionsFromNames(names: List<String>): List<OnboardingOption> =
+  names.mapNotNull { name -> OnboardingOption.values().firstOrNull { it.name == name } }
+
+private val onboardingOptionsSaver =
+  listSaver<SnapshotStateList<OnboardingOption>, String>(
+    save = { options -> options.map { it.name } },
+    restore = { names ->
+      mutableStateListOf<OnboardingOption>().apply { addAll(onboardingOptionsFromNames(names)) }
+    },
+  )
 
 @Composable
 fun WelcomeStage(onNext: () -> Unit) {
@@ -241,7 +272,8 @@ fun OneTimeWanderingShapes() {
 @Composable
 fun PersonalizationStage(onNext: (List<OnboardingOption>) -> Unit, onSkip: () -> Unit) {
   val options = OnboardingOption.values()
-  val selected = remember { mutableStateListOf<OnboardingOption>() }
+  val selected =
+    rememberSaveable(saver = onboardingOptionsSaver) { mutableStateListOf<OnboardingOption>() }
 
   Column(
     modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
@@ -307,14 +339,17 @@ fun PersonalizationStage(onNext: (List<OnboardingOption>) -> Unit, onSkip: () ->
 fun AnalysisStage(
   modelManagerViewModel: ModelManagerViewModel,
   selectedOptions: List<OnboardingOption>,
-  onFinished: (Model) -> Unit
+  onFinished: (Model?) -> Unit
 ) {
   val context = LocalContext.current
   LaunchedEffect(Unit) {
     delay(4000)
     val allModels = modelManagerViewModel.getAllModels()
     val recommended = findBestModelForOnboarding(allModels, selectedOptions, context)
-    onFinished(recommended ?: allModels.first())
+    // allModels can still be empty here (allowlist not loaded yet, or it
+    // failed to load); first() crashed onboarding after the analysis delay.
+    // RecommendationStage already handles a null recommended model.
+    onFinished(recommended ?: allModels.firstOrNull())
   }
 
   Column(
@@ -393,7 +428,6 @@ fun RecommendationStage(
   val isDownloading = downloadStatus?.status == ModelDownloadStatusType.IN_PROGRESS ||
                       downloadStatus?.status == ModelDownloadStatusType.PARTIALLY_DOWNLOADED
   val isUnzipping = downloadStatus?.status == ModelDownloadStatusType.UNZIPPING
-  val isFailed = downloadStatus?.status == ModelDownloadStatusType.FAILED
 
   Column(
     modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
@@ -438,7 +472,7 @@ fun RecommendationStage(
 
     Spacer(modifier = Modifier.height(32.dp))
 
-    if (!isDownloading && !isDownloaded && !isUnzipping && !isFailed) {
+    if (!isDownloading && !isDownloaded && !isUnzipping) {
       TextButton(onClick = onMaybeLater) {
         Text(stringResource(R.string.onboarding_maybe_later), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Black)
       }
@@ -458,7 +492,7 @@ private fun FlowRow(horizontalArrangement: Arrangement.Horizontal, modifier: Mod
     }
 }
 
-private fun getLocalizedTag(tag: String, isRtl: Boolean): String {
+internal fun getLocalizedTag(tag: String, isRtl: Boolean): String {
     if (!isRtl) return tag
     return when (tag.lowercase()) {
         "lightweight" -> "سبک"
@@ -477,7 +511,7 @@ private fun findBestModelForOnboarding(models: List<Model>, options: List<Onboar
   val activityManager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
   val memoryInfo = android.app.ActivityManager.MemoryInfo()
   activityManager.getMemoryInfo(memoryInfo)
-  val totalMemGb = memoryInfo.totalMem / (1024 * 1024 * 1024f)
+  val totalMemGb = deviceMemoryInGb(memoryInfo)
 
   val filteredByRam = models.filter { (it.minDeviceMemoryInGb ?: 0).toFloat() <= totalMemGb }
   val targetPool = if (filteredByRam.isEmpty()) models else filteredByRam

@@ -27,12 +27,26 @@ limitations under the License.
   <body>
     <script>
       window['simorgh_get_result'] = async (data) => {
-        const jsonObj = JSON.parse(data);
-        return JSON.stringify({
-          webview: {
-            url: `webview.html?label=${jsonObj.label}`
+        try {
+          const jsonObj = JSON.parse(data);
+          const label = jsonObj.label;
+          // encodeURIComponent coerces non-strings instead of failing: a missing
+          // label spun the webview's default "3D TRACKER" text, an object spun
+          // "[object Object]" and a blank label spun spaces, all reported as a
+          // successful webview. Reject anything that is not a non-empty string
+          // so the model can retry with the real label.
+          if (typeof label !== 'string' || label.trim() === '') {
+            throw new Error("Parameter 'label' is required and must be a non-empty string.");
           }
-        })
+          return JSON.stringify({
+            webview: {
+              url: `webview.html?label=${encodeURIComponent(label.trim())}`
+            }
+          })
+        } catch (e) {
+          console.error(e);
+          return JSON.stringify({error: `Failed to spin text: ${e.message}`});
+        }
       };
     </script>
   </body>

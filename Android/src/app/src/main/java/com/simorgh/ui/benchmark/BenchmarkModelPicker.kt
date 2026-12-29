@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,13 +57,20 @@ fun BenchmarkModelPicker(
   val scope = rememberCoroutineScope()
   var showBottomSheet by remember { mutableStateOf(false) }
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  // Bumped on open, dismiss and each selection so a delayed hide from a
+  // superseded selection (or a sheet dismissed and reopened meanwhile)
+  // cannot close the current sheet.
+  var sheetGeneration by remember { mutableIntStateOf(0) }
 
   Row(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(4.dp),
     modifier =
       Modifier.clip(RoundedCornerShape(12.dp))
-        .clickable { showBottomSheet = true }
+        .clickable {
+          sheetGeneration++
+          showBottomSheet = true
+        }
         .background(MaterialTheme.colorScheme.secondaryContainer)
         .border(1.2.dp, getCartoonOutlineColor(), RoundedCornerShape(12.dp))
         .padding(4.dp)
@@ -86,7 +94,10 @@ fun BenchmarkModelPicker(
   // Model picker.
   if (showBottomSheet) {
     ModalBottomSheet(
-      onDismissRequest = { showBottomSheet = false },
+      onDismissRequest = {
+        sheetGeneration++
+        showBottomSheet = false
+      },
       sheetState = sheetState,
       containerColor = MaterialTheme.colorScheme.surface,
       shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -105,10 +116,13 @@ fun BenchmarkModelPicker(
               modifier =
                 Modifier.clickable {
                     onSelected(modelName)
+                    val generation = ++sheetGeneration
                     scope.launch {
                       delay(200)
-                      sheetState.hide()
-                      showBottomSheet = false
+                      if (generation == sheetGeneration) {
+                        sheetState.hide()
+                        showBottomSheet = false
+                      }
                     }
                   }
                   .padding(horizontal = 16.dp, vertical = 8.dp)

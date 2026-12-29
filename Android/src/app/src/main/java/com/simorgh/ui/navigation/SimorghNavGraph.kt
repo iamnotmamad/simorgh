@@ -23,6 +23,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -75,6 +76,7 @@ import com.simorgh.ui.modelmanager.ModelManagerViewModel
 import com.simorgh.ui.notifications.NotificationsScreen
 import com.simorgh.ui.onboarding.OnboardingScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -141,6 +143,8 @@ fun SimorghNavHost(
   navController: NavHostController,
   modifier: Modifier = Modifier,
   modelManagerViewModel: ModelManagerViewModel,
+  pendingDeeplink: StateFlow<Uri?>,
+  onDeeplinkConsumed: () -> Unit,
 ) {
   val lifecycleOwner = LocalLifecycleOwner.current
   var showModelManager by remember { mutableStateOf(false) }
@@ -192,7 +196,7 @@ fun SimorghNavHost(
           navController.navigate(ROUTE_HOMESCREEN) {
             popUpTo(ROUTE_ONBOARDING) { inclusive = true }
           }
-          navController.navigate("$ROUTE_MODEL/${task.id}/${model.name}")
+          navController.navigate("$ROUTE_MODEL/${task.id}/${Uri.encode(model.name)}")
         }
       )
     }
@@ -216,7 +220,7 @@ fun SimorghNavHost(
               } ?: task.models.firstOrNull() ?: modelManagerUiState.tasks.flatMap { it.models }.firstOrNull()
 
               if (model != null) {
-                navController.navigate("$ROUTE_MODEL/${task.id}/${model.name}")
+                navController.navigate("$ROUTE_MODEL/${task.id}/${Uri.encode(model.name)}")
               }
               firebaseAnalytics?.logEvent(
                 SimorghEvent.CAPABILITY_SELECT.id,
@@ -238,7 +242,7 @@ fun SimorghNavHost(
               }
 
               if (modelToBenchmark != null) {
-                navController.navigate("$ROUTE_BENCHMARK/${modelToBenchmark.name}")
+                navController.navigate("$ROUTE_BENCHMARK/${Uri.encode(modelToBenchmark.name)}")
               } else {
                 navController.navigate("$ROUTE_MODEL_MANAGER?initialTab=1")
               }
@@ -276,14 +280,14 @@ fun SimorghNavHost(
           task = it,
           enableAnimation = enableModelListAnimation,
           onModelClicked = { model ->
-            navController.navigate("$ROUTE_MODEL/${it.id}/${model.name}")
+            navController.navigate("$ROUTE_MODEL/${it.id}/${Uri.encode(model.name)}")
           },
           onBenchmarkClicked = { model ->
             firebaseAnalytics?.logEvent(
               SimorghEvent.CAPABILITY_SELECT.id,
               Bundle().apply { putString("capability_name", "benchmark_${model.name}") },
             )
-            navController.navigate("$ROUTE_BENCHMARK/${model.name}")
+            navController.navigate("$ROUTE_BENCHMARK/${Uri.encode(model.name)}")
           },
           navigateUp = {
             enableHomeScreenAnimation = false
@@ -381,6 +385,25 @@ fun SimorghNavHost(
               )
             }
           }
+        } else if (modelManagerUiState.tasks.isNotEmpty()) {
+          // Unknown task id: rendering nothing left a blank screen with no
+          // app bar, only the system back gesture as a way out.
+          LaunchedEffect(taskId) {
+            lastNavigatedModelName = ""
+            navController.navigateUp()
+          }
+        }
+      } ?: run {
+        // The model can disappear while this route sits in the back stack
+        // (e.g. a deeplink pushes the model manager over the chat and the
+        // imported model being chatted with is deleted there). Once tasks
+        // are loaded, a missing model is final, not still-loading: go back
+        // instead of showing a blank screen.
+        if (modelManagerUiState.tasks.isNotEmpty()) {
+          LaunchedEffect(modelName) {
+            lastNavigatedModelName = ""
+            navController.navigateUp()
+          }
         }
       }
     }
@@ -424,14 +447,14 @@ fun SimorghNavHost(
           navController.navigateUp()
         },
         onModelSelected = { task, model ->
-          navController.navigate("$ROUTE_MODEL/${task.id}/${model.name}")
+          navController.navigate("$ROUTE_MODEL/${task.id}/${Uri.encode(model.name)}")
         },
         onBenchmarkClicked = { model ->
           firebaseAnalytics?.logEvent(
             SimorghEvent.CAPABILITY_SELECT.id,
             Bundle().apply { putString("capability_name", "benchmark_${model.name}") },
           )
-          navController.navigate("$ROUTE_BENCHMARK/${model.name}")
+          navController.navigate("$ROUTE_BENCHMARK/${Uri.encode(model.name)}")
         },
       )
     }
@@ -460,7 +483,7 @@ fun SimorghNavHost(
           } ?: task.models.firstOrNull() ?: modelManagerUiState.tasks.flatMap { it.models }.firstOrNull()
 
           if (model != null) {
-            navController.navigate("$ROUTE_MODEL/${task.id}/${model.name}")
+            navController.navigate("$ROUTE_MODEL/${task.id}/${Uri.encode(model.name)}")
           }
         },
         navigateUp = { navController.navigateUp() }
@@ -494,62 +517,82 @@ fun SimorghNavHost(
             navController.navigateUp()
           },
         )
+      } ?: run {
+        // Same missing-model case as the model route: once tasks are
+        // loaded, go back instead of a blank screen.
+        if (modelManagerUiState.tasks.isNotEmpty()) {
+          LaunchedEffect(modelName) { navController.navigateUp() }
+        }
       }
     }
   }
 
-  // Handle incoming intents for deep links
-  val intent = androidx.activity.compose.LocalActivity.current?.intent
-  val data = intent?.data
-  // Wait until the model manager has been initialized and the tasks are available.
-  if (data != null && modelManagerUiState.tasks.isNotEmpty()) {
-    intent.data = null
-    val uriStr = data.toString()
-    Log.d(TAG, "navigation link clicked: $data")
-    // 1. Precise model deep links: simorgh://model/<taskId>/<modelName>
-    if (uriStr.startsWith("simorgh://model/")) {
-      if (data.pathSegments.size >= 2) {
-        val taskId = data.pathSegments.get(data.pathSegments.size - 2)
-        val modelName = data.pathSegments.last()
-        val queryStr = data.getQueryParameter("query")
-        modelManagerViewModel.getModelByName(name = modelName)?.let { model ->
-          val route =
-            if (!queryStr.isNullOrEmpty()) {
-              "$ROUTE_MODEL/${taskId}/${model.name}?query=${Uri.encode(queryStr)}"
-            } else {
-              "$ROUTE_MODEL/${taskId}/${model.name}"
-            }
-          navController.navigate(route)
-        }
-      } else {
-        Log.e(TAG, "Malformed deep link URI received: $data")
-      }
-    } else if (uriStr == "simorgh://global_model_manager") {
-      navController.navigate(ROUTE_MODEL_MANAGER)
-    } else {
-      // 2. Dynamic task-level deep links: simorgh://<taskId>
-      val host = data.host
-      if (host != null) {
-        val queryStr = data.getQueryParameter("query")
-        val task = modelManagerUiState.tasks.find { it.id == host }
-        if (task != null) {
-          // Pick the first successfully downloaded model or the default active model for this task
-          val defaultModel =
-            task.models.firstOrNull { model ->
-              modelManagerUiState.modelDownloadStatus[model.name]?.status ==
-                ModelDownloadStatusType.SUCCEEDED
-            } ?: task.models.firstOrNull()
-
-          if (defaultModel != null) {
-            val route =
-              if (!queryStr.isNullOrEmpty()) {
-                "$ROUTE_MODEL/${task.id}/${defaultModel.name}?query=${Uri.encode(queryStr)}"
-              } else {
-                "$ROUTE_MODEL/${task.id}/${defaultModel.name}"
-              }
-            navController.navigate(route)
+  // Handle incoming deep links. The pending link is observable state (set by
+  // MainActivity on create and onNewIntent), so a notification tap while the
+  // app is running navigates immediately instead of waiting for an unrelated
+  // recomposition to re-read activity.intent. Wait until the model manager
+  // has been initialized and the tasks are available.
+  val pendingDeeplinkValue by pendingDeeplink.collectAsState()
+  LaunchedEffect(pendingDeeplinkValue, modelManagerUiState.tasks.isNotEmpty()) {
+    val data = pendingDeeplinkValue
+    if (data != null && modelManagerUiState.tasks.isNotEmpty()) {
+      onDeeplinkConsumed()
+      val uriStr = data.toString()
+      Log.d(TAG, "navigation link clicked: $data")
+      // 1. Precise model deep links: simorgh://model/<taskId>/<modelName>
+      if (uriStr.startsWith("simorgh://model/")) {
+        if (data.pathSegments.size == 2) {
+          val taskId = data.pathSegments[0]
+          val modelName = data.pathSegments[1]
+          val queryStr = data.getQueryParameter("query")
+          // The task id can come from a model-scheduled reminder or a push
+          // payload, so it may name a task that does not exist. Navigating
+          // anyway landed on the model route with no custom task to render:
+          // a blank screen with only the system back gesture as a way out.
+          // Stay on the current screen instead, like an unknown model does.
+          if (modelManagerViewModel.getCustomTaskByTaskId(id = taskId) == null) {
+            Log.e(TAG, "Deep link task not found: $taskId")
           } else {
-            Log.e(TAG, "No available model found for task: $host")
+            modelManagerViewModel.getModelByName(name = modelName)?.let { model ->
+              val route =
+                if (!queryStr.isNullOrEmpty()) {
+                  "$ROUTE_MODEL/${Uri.encode(taskId)}/${Uri.encode(model.name)}?query=${Uri.encode(queryStr)}"
+                } else {
+                  "$ROUTE_MODEL/${Uri.encode(taskId)}/${Uri.encode(model.name)}"
+                }
+              navController.navigate(route)
+            }
+          }
+        } else {
+          Log.e(TAG, "Malformed deep link URI received: $data")
+        }
+      } else if (uriStr == "simorgh://global_model_manager") {
+        navController.navigate(ROUTE_MODEL_MANAGER)
+      } else {
+        // 2. Dynamic task-level deep links: simorgh://<taskId>
+        val host = data.host
+        if (host != null) {
+          val queryStr = data.getQueryParameter("query")
+          val task = modelManagerUiState.tasks.find { it.id == host }
+          if (task != null) {
+            // Pick the first successfully downloaded model or the default active model for this task
+            val defaultModel =
+              task.models.firstOrNull { model ->
+                modelManagerUiState.modelDownloadStatus[model.name]?.status ==
+                  ModelDownloadStatusType.SUCCEEDED
+              } ?: task.models.firstOrNull()
+
+            if (defaultModel != null) {
+              val route =
+                if (!queryStr.isNullOrEmpty()) {
+                  "$ROUTE_MODEL/${task.id}/${Uri.encode(defaultModel.name)}?query=${Uri.encode(queryStr)}"
+                } else {
+                  "$ROUTE_MODEL/${task.id}/${Uri.encode(defaultModel.name)}"
+                }
+              navController.navigate(route)
+            } else {
+              Log.e(TAG, "No available model found for task: $host")
+            }
           }
         }
       }
@@ -666,7 +709,7 @@ private fun CustomTaskScreen(
         Modifier.padding(
           top = if (!hideTopBar) innerPadding.calculateTopPadding() else animatedTopPadding,
           start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
-          end = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+          end = innerPadding.calculateEndPadding(LocalLayoutDirection.current),
         )
     ) {
       val curModelDownloadStatus = modelManagerUiState.modelDownloadStatus[selectedModel.name]

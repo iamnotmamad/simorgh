@@ -42,3 +42,8 @@ google-services.json
 *.key
 *.rar
 bundlesigner*.jar
+
+# Salist benchmark: downloaded dataset + local results
+tools/salist-benchmark/data/
+tools/salist-benchmark/results/
+__pycache__/

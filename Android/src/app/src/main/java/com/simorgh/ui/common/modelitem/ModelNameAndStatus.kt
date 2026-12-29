@@ -257,7 +257,12 @@ fun ModelStatusDetails(
 
               if (downloadStatus.bytesPerSecond > 0) {
                 val rateStr = downloadStatus.bytesPerSecond.humanReadableSize()
-                label = "$label · $rateStr"
+                // Placeholder like the progress/resuming parts: the display
+                // pass used to guess the rate segment by looking for a "/" in
+                // it, but humanReadableSize() never emits one, so the rate
+                // showed as a bare size with no "/ s" (and any other label
+                // containing "/" was misread as a rate).
+                label = "$label · DOWNLOAD_RATE_PLACEHOLDER|$rateStr"
               }
 
               if (isPartiallyDownloaded) {
@@ -280,9 +285,10 @@ fun ModelStatusDetails(
                   context.getString(R.string.status_resuming)
               } else if (line == "UNZIPPING_PLACEHOLDER") {
                   context.getString(R.string.status_unzipping)
-              } else if (line.contains("/") && !line.contains("|")) {
+              } else if (line.startsWith("DOWNLOAD_RATE_PLACEHOLDER|")) {
+                  val parts = line.split("|")
                   val perSecondText = context.getString(R.string.status_per_second)
-                  context.getString(R.string.status_download_rate, line, perSecondText)
+                  context.getString(R.string.status_download_rate, parts[1], perSecondText)
               } else {
                   line
               }

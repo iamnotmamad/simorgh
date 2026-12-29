@@ -30,7 +30,15 @@ limitations under the License.
         try {
           const jsonData = JSON.parse(data);
           const location = jsonData.location;
-          const encodedLocation = encodeURIComponent(location);
+          // encodeURIComponent coerces non-strings instead of failing: a missing
+          // location searched the map for "undefined", null for "null" and an
+          // object for "[object Object]", all shown as a successful map of the
+          // wrong place. Reject anything that is not a non-empty string so the
+          // model can retry with a real location.
+          if (typeof location !== 'string' || location.trim() === '') {
+            throw new Error("Parameter 'location' is required and must be a non-empty string.");
+          }
+          const encodedLocation = encodeURIComponent(location.trim());
           return JSON.stringify({
             webview: {
               iframe: true,

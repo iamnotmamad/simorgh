@@ -41,13 +41,21 @@ private const val TAG = "AGMessageBodyWebview"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MessageBodyWebview(message: ChatMessageWebView, modifier: Modifier = Modifier) {
+  // The aspect ratio comes from skill JS output: 0, negative, NaN or infinite
+  // values make Modifier.aspectRatio throw and crash the chat on render.
+  val safeAspectRatio =
+    if (message.aspectRatio.isFinite() && message.aspectRatio > 0f) {
+      message.aspectRatio.coerceIn(0.1f, 10f)
+    } else {
+      1.333f
+    }
   var showBottomSheet by remember { mutableStateOf(false) }
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val scope = rememberCoroutineScope()
 
   Column(modifier = modifier) {
     SimorghWebView(
-      modifier = Modifier.fillMaxWidth().aspectRatio(message.aspectRatio),
+      modifier = Modifier.fillMaxWidth().aspectRatio(safeAspectRatio),
       initialUrl = message.url,
       useIframeWrapper = message.iframe,
       preventParentScrolling = true,

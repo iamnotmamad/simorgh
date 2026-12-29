@@ -79,6 +79,7 @@ fun ChatHistorySideSheetContent(
   val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
   var showConfirmDeleteDialog by remember { mutableStateOf(false) }
+  var showConfirmBulkDeleteDialog by remember { mutableStateOf(false) }
   var itemToDelete by remember { mutableStateOf<String?>(null) }
   var chatNameToEdit by remember { mutableStateOf("") }
   var editingSessionId by remember { mutableStateOf<String?>(null) }
@@ -94,19 +95,42 @@ fun ChatHistorySideSheetContent(
   }
 
   val filteredHistory = remember(history, searchQuery) {
-    if (searchQuery.isBlank()) history
-    else history.filter { it.title.contains(searchQuery, ignoreCase = true) }
+    // Trim like the featured-skills and logs searches do: keyboards append a
+    // trailing space after a completed word (and pasted queries carry one),
+    // and the untrimmed query then matched nothing when that word ended the
+    // title, so the history looked empty even though the chat was there.
+    val query = searchQuery.trim()
+    if (query.isEmpty()) history
+    else history.filter { it.title.contains(query, ignoreCase = true) }
   }
 
   val groupedHistory = remember(filteredHistory) {
-      val now = System.currentTimeMillis()
-      val dayMillis = 24 * 60 * 60 * 1000L
+      // Group by calendar day, not by rolling 24h windows: a chat from
+      // yesterday 23:59 viewed today 00:01 was labelled "Today", and one
+      // from two calendar days ago but under 48h old was labelled
+      // "Yesterday". Start-of-day arithmetic also handles DST days, whose
+      // length is not 24h.
+      val startOfToday =
+          java.util.Calendar.getInstance().apply {
+              set(java.util.Calendar.HOUR_OF_DAY, 0)
+              set(java.util.Calendar.MINUTE, 0)
+              set(java.util.Calendar.SECOND, 0)
+              set(java.util.Calendar.MILLISECOND, 0)
+          }
+      val startOfYesterday = (startOfToday.clone() as java.util.Calendar).apply {
+          add(java.util.Calendar.DAY_OF_MONTH, -1)
+      }
+      val startOfWeek = (startOfToday.clone() as java.util.Calendar).apply {
+          add(java.util.Calendar.DAY_OF_MONTH, -6)
+      }
       filteredHistory.groupBy { session ->
-          val diff = now - session.timestampMs
           when {
-              diff < dayMillis -> if(isRtl) "امروز" else "Today"
-              diff < 2 * dayMillis -> if(isRtl) "دیروز" else "Yesterday"
-              diff < 7 * dayMillis -> if(isRtl) "۷ روز اخیر" else "Last 7 Days"
+              session.timestampMs >= startOfToday.timeInMillis ->
+                  if(isRtl) "امروز" else "Today"
+              session.timestampMs >= startOfYesterday.timeInMillis ->
+                  if(isRtl) "دیروز" else "Yesterday"
+              session.timestampMs >= startOfWeek.timeInMillis ->
+                  if(isRtl) "۷ روز اخیر" else "Last 7 Days"
               else -> if(isRtl) "قدیمی‌تر" else "Older"
           }
       }
@@ -148,10 +172,14 @@ fun ChatHistorySideSheetContent(
             onClick = {
               if (isBulkMode) {
                 if (selectedSessionIds.isNotEmpty()) {
-                  selectedSessionIds.forEach { onHistoryItemDeleted(it) }
-                  selectedSessionIds = emptySet()
+                  // Bulk deletion is irreversible and there was no way to leave
+                  // bulk mode without deleting the selection; a single stray tap
+                  // on the trash icon wiped every selected chat. Ask first, like
+                  // single-item and delete-all already do.
+                  showConfirmBulkDeleteDialog = true
+                } else {
+                  isBulkMode = false
                 }
-                isBulkMode = false
               } else {
                 isBulkMode = true
               }
@@ -194,10 +222,14 @@ fun ChatHistorySideSheetContent(
             onClick = {
               if (isBulkMode) {
                 if (selectedSessionIds.isNotEmpty()) {
-                  selectedSessionIds.forEach { onHistoryItemDeleted(it) }
-                  selectedSessionIds = emptySet()
+                  // Bulk deletion is irreversible and there was no way to leave
+                  // bulk mode without deleting the selection; a single stray tap
+                  // on the trash icon wiped every selected chat. Ask first, like
+                  // single-item and delete-all already do.
+                  showConfirmBulkDeleteDialog = true
+                } else {
+                  isBulkMode = false
                 }
-                isBulkMode = false
               } else {
                 isBulkMode = true
               }
@@ -404,6 +436,34 @@ fun ChatHistorySideSheetContent(
         },
         dismissButton = {
           TextButton(onClick = { showConfirmDeleteDialog = false }) {
+            Text(stringResource(R.string.cancel))
+          }
+        },
+      )
+    }
+
+    if (showConfirmBulkDeleteDialog) {
+      AlertDialog(
+        onDismissRequest = { showConfirmBulkDeleteDialog = false },
+        shape = RoundedCornerShape(28.dp),
+        title = { Text(stringResource(R.string.clear_history_dialog_title), fontWeight = FontWeight.Black) },
+        text = { Text(stringResource(R.string.clear_history_dialog_content)) },
+        confirmButton = {
+          Button(
+            onClick = {
+              showConfirmBulkDeleteDialog = false
+              selectedSessionIds.forEach { onHistoryItemDeleted(it) }
+              selectedSessionIds = emptySet()
+              isBulkMode = false
+            },
+            shape = CircleShape,
+            border = BorderStroke(1.dp, getCartoonOutlineColor())
+          ) {
+            Text(stringResource(R.string.ok), fontWeight = FontWeight.Bold)
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showConfirmBulkDeleteDialog = false }) {
             Text(stringResource(R.string.cancel))
           }
         },

@@ -87,8 +87,39 @@ constructor(
     decodeTokens: Int,
     runCount: Int,
   ) {
+    // The run button stays enabled while a benchmark is running, so a second tap used to
+    // start a parallel benchmark on the same model/cache dir. Claim the running flag
+    // synchronously (this is called from the UI thread) before launching.
+    if (_uiState.value.running) {
+      Log.w(TAG, "Benchmark already running; ignoring duplicate run request")
+      return
+    }
+    setRunning(running = true)
     viewModelScope.launch(Dispatchers.Default) {
-      setRunning(running = true)
+      try {
+        runBenchmarkInternal(
+          model = model,
+          accelerator = accelerator,
+          prefillTokens = prefillTokens,
+          decodeTokens = decodeTokens,
+          runCount = runCount,
+        )
+      } finally {
+        // Always clear the flag, even if result saving throws, so the screen is not
+        // stuck in the running state forever.
+        setRunning(running = false)
+      }
+    }
+  }
+
+  @OptIn(ExperimentalApi::class)
+  private suspend fun runBenchmarkInternal(
+    model: Model,
+    accelerator: String,
+    prefillTokens: Int,
+    decodeTokens: Int,
+    runCount: Int,
+  ) {
       setRunProgress(completedRunCount = 0)
       setTotalRunCount(totalRunCount = runCount)
       setShowResultsViewer(showResultsViewer = true)
@@ -117,13 +148,19 @@ constructor(
         val initLatency = System.currentTimeMillis() - initStart
         if (!initialized) {
           Log.e(TAG, "Failed to initialize AICore model for benchmark")
-          setRunning(running = false)
-          return@launch
+          return
         }
         firstInitTime = initLatency.toDouble()
 
         for (i in 0 until runCount) {
           Log.d(TAG, "Start running AICore benchmark #$i...")
+          // AICore runInference appends every exchange to the model's chat history
+          // and sends that history with the next prompt. Without a reset, run #2
+          // onwards prefilled the previous benchmark prompts/responses on top of
+          // the requested token count (inflating/deflating the measured speeds and
+          // eventually overflowing the context), and the synthetic "a a a..."
+          // exchanges stayed in the user's chat context after the benchmark.
+          model.runtimeHelper.resetConversation(model = model)
           val prompt = "a ".repeat(prefillTokens)
 
           var outputText = ""
@@ -147,14 +184,20 @@ constructor(
                     outputText += partial
                     if (isDone) {
                       done = true
-                      continuation.resume(System.currentTimeMillis() - startTime)
+                      // The runtime may still deliver onError (or a second done) after
+                      // this; resuming twice throws IllegalStateException and crashes.
+                      if (continuation.isActive) {
+                        continuation.resume(System.currentTimeMillis() - startTime)
+                      }
                     }
                   },
                   cleanUpListener = {},
                   onError = { errMsg ->
                     Log.e(TAG, "AICore benchmark run failed: $errMsg")
                     errorOccurred = true
-                    continuation.resume(-1L)
+                    if (continuation.isActive) {
+                      continuation.resume(-1L)
+                    }
                   },
                   coroutineScope = viewModelScope,
                   extraContext = null,
@@ -162,10 +205,12 @@ constructor(
               }
 
             if (errorOccurred || latency < 0) {
-              prefillSpeeds.add(0.0)
-              decodeSpeeds.add(0.0)
-              timesToFirstToken.add(0.0)
-              if (i > 0) nonFirstInitTimes.add(0.0)
+              // A failed run is not a 0 tokens/sec measurement. Adding zero samples
+              // dragged avg/median/min of every series down and saved an all-zero
+              // result when every run failed. Skip the sample; still advance the
+              // progress counter (the old `continue` skipped it and the progress
+              // text froze below the total).
+              setRunProgress(completedRunCount = i + 1)
               continue
             }
 
@@ -182,19 +227,16 @@ constructor(
             timesToFirstToken.add(
               if (timeToFirstTokenVal >= 0) timeToFirstTokenVal else latency / 1000.0
             )
-            if (i > 0) {
-              nonFirstInitTimes.add(0.0)
-            }
+            // AICore does not re-initialize between runs, so there is no steady-state
+            // init time to record; the old 0.0 samples fabricated one.
           } catch (e: Exception) {
             Log.e(TAG, "Exception during AICore benchmark run", e)
-            prefillSpeeds.add(0.0)
-            decodeSpeeds.add(0.0)
-            timesToFirstToken.add(0.0)
-            if (i > 0) nonFirstInitTimes.add(0.0)
           }
 
           setRunProgress(completedRunCount = i + 1)
         }
+        // Leave no benchmark exchange behind in the chat history.
+        model.runtimeHelper.resetConversation(model = model)
         endMs = System.currentTimeMillis()
       } else {
         // Create a temporary cache dir to run benchmark in.
@@ -233,7 +275,10 @@ constructor(
               Log.d(TAG, "Done #$i")
     
               val initTimeMs = benchmarkInfo.initTimeInSecond * 1000.0
-              if (i == 0) {
+              // Key on successful samples, not the loop index: if run #0 failed, the
+              // first successful run is still the first-init measurement, and the old
+              // index check left firstInitTime at 0 while filing it as steady-state.
+              if (prefillSpeeds.isEmpty()) {
                 firstInitTime = initTimeMs
               } else {
                 nonFirstInitTimes.add(initTimeMs)
@@ -242,11 +287,9 @@ constructor(
               decodeSpeeds.add(benchmarkInfo.lastDecodeTokensPerSecond)
               timesToFirstToken.add(benchmarkInfo.timeToFirstTokenInSecond)
           } catch (e: Throwable) {
+              // Same as the AICore path: a failed run contributes no sample instead
+              // of a fabricated 0.0 in every series.
               Log.e(TAG, "Benchmark run #$i failed", e)
-              prefillSpeeds.add(0.0)
-              decodeSpeeds.add(0.0)
-              timesToFirstToken.add(0.0)
-              if (i > 0) nonFirstInitTimes.add(0.0)
           }
 
           // Mark finish for this run.
@@ -259,6 +302,13 @@ constructor(
         }
       }
 
+      if (prefillSpeeds.isEmpty()) {
+        // Every run failed: saving the result would persist an all-zero entry that
+        // looks like a real (terrible) measurement and poisons baseline comparisons.
+        Log.e(TAG, "Benchmark produced no successful runs; not saving a result")
+        return
+      }
+
       // Create and add benchmark result.
       val basicInfo =
         LlmBenchmarkBasicInfo.newBuilder()
@@ -268,7 +318,7 @@ constructor(
           .setAccelerator(accelerator)
           .setPrefillTokens(prefillTokens)
           .setDecodeTokens(decodeTokens)
-          .setNumberOfRuns(runCount)
+          .setNumberOfRuns(prefillSpeeds.size)
           .setAppVersion(BuildConfig.VERSION_NAME)
           .build()
       val stats =
@@ -289,41 +339,41 @@ constructor(
       val newId = addBenchmarkResult(result = result)
       collapseAll()
       setExpanded(id = newId, expanded = true)
-
-      setRunning(running = false)
-    }
   }
 
+  // Every mutation below computes the next state from the state passed to
+  // update {}, never from a list read beforehand: a benchmark finishing on
+  // Dispatchers.Default prepends its result while the user expands, deletes
+  // or re-baselines results on the main thread, and the old
+  // read-list-then-overwrite pattern silently dropped whichever change
+  // landed in between (including the just-finished result itself).
   fun setShowResultsViewer(showResultsViewer: Boolean) {
-    _uiState.update { _uiState.value.copy(showResultsViewer = showResultsViewer) }
+    _uiState.update { it.copy(showResultsViewer = showResultsViewer) }
   }
 
   fun setRunning(running: Boolean) {
-    _uiState.update { _uiState.value.copy(running = running) }
+    _uiState.update { it.copy(running = running) }
   }
 
   fun setTotalRunCount(totalRunCount: Int) {
-    _uiState.update { _uiState.value.copy(totalRunCount = totalRunCount) }
+    _uiState.update { it.copy(totalRunCount = totalRunCount) }
   }
 
   fun setRunProgress(completedRunCount: Int) {
-    _uiState.update { _uiState.value.copy(completedRunCount = completedRunCount) }
+    _uiState.update { it.copy(completedRunCount = completedRunCount) }
   }
 
   fun addBenchmarkResult(result: BenchmarkResult): String {
-    val newResults = _uiState.value.results.toMutableList()
     // Add the new result to the beginning of the list.
     val newId = "${Random.nextDouble()}"
-    newResults.add(
-      0,
+    val newInfo =
       BenchmarkResultInfo(
         benchmarkResult = result,
         id = newId,
         basicInfoExpanded = true,
         statsExpanded = true,
-      ),
-    )
-    _uiState.update { _uiState.value.copy(results = newResults) }
+      )
+    _uiState.update { it.copy(results = listOf(newInfo) + it.results) }
 
     // Save to storage.
     dataStoreRepository.addBenchmarkResult(result)
@@ -333,7 +383,7 @@ constructor(
 
   fun setBenchmarkResults(results: List<BenchmarkResult>) {
     _uiState.update {
-      _uiState.value.copy(
+      it.copy(
         results =
           results.map { result ->
             BenchmarkResultInfo(
@@ -349,105 +399,117 @@ constructor(
   }
 
   fun deleteBenchmarkResult(id: String) {
-    val newResults = _uiState.value.results.toMutableList()
-    val index = newResults.indexOfFirst { it.id == id }
-    if (index != -1) {
-      val deletedResult = newResults.removeAt(index)
-      _uiState.update { _uiState.value.copy(results = newResults) }
-      if (deletedResult.id == uiState.value.baselineResult?.id) {
-        _uiState.update { _uiState.value.copy(baselineResult = null) }
+    var deletedResult: BenchmarkResultInfo? = null
+    _uiState.update { state ->
+      val index = state.results.indexOfFirst { it.id == id }
+      deletedResult = state.results.getOrNull(index)
+      if (deletedResult == null) {
+        state
+      } else {
+        state.copy(
+          results = state.results.filterIndexed { i, _ -> i != index },
+          baselineResult = if (state.baselineResult?.id == id) null else state.baselineResult,
+        )
       }
-
-      // Update storage.
-      dataStoreRepository.deleteBenchmarkResult(index = index)
-    } else {
+    }
+    val deleted = deletedResult
+    if (deleted == null) {
       Log.w(TAG, "Benchmark result with id $id not found.")
+    } else {
+      // Delete from storage by value, not by the UI index: a result
+      // prepended by a finishing benchmark between reading the index and
+      // deleting shifted every stored entry, so the index removed a
+      // different result than the one the user deleted.
+      dataStoreRepository.deleteBenchmarkResult(result = deleted.benchmarkResult)
     }
   }
 
   fun setBaseline(id: String) {
-    if (id == uiState.value.baselineResult?.id) {
-      clearBaseline()
-    } else {
-      val result = _uiState.value.results.firstOrNull { it.id == id }
-      if (result == null) {
-        Log.w(TAG, "Benchmark result with id $id not found.")
-        return
+    var found = true
+    _uiState.update { state ->
+      found = true
+      if (id == state.baselineResult?.id) {
+        state.copy(baselineResult = null)
+      } else {
+        val result = state.results.firstOrNull { it.id == id }
+        found = result != null
+        if (result == null) state else state.copy(baselineResult = result)
       }
-      _uiState.update { _uiState.value.copy(baselineResult = result) }
+    }
+    if (!found) {
+      Log.w(TAG, "Benchmark result with id $id not found.")
     }
   }
 
   fun clearBaseline() {
-    _uiState.update { _uiState.value.copy(baselineResult = null) }
+    _uiState.update { it.copy(baselineResult = null) }
+  }
+
+  private fun updateResult(id: String, transform: (BenchmarkResultInfo) -> BenchmarkResultInfo) {
+    var found = false
+    _uiState.update { state ->
+      found = state.results.any { it.id == id }
+      if (!found) {
+        state
+      } else {
+        state.copy(results = state.results.map { if (it.id == id) transform(it) else it })
+      }
+    }
+    if (!found) {
+      Log.w(TAG, "Benchmark result with id $id not found.")
+    }
   }
 
   fun setExpanded(id: String, expanded: Boolean) {
-    val newResults = _uiState.value.results.toMutableList()
-    val index = newResults.indexOfFirst { it.id == id }
-    if (index != -1) {
-      newResults[index] =
-        newResults[index].copy(
-          expanded = expanded,
-          basicInfoExpanded = expanded,
-          statsExpanded = expanded,
-        )
-      _uiState.update { _uiState.value.copy(results = newResults) }
-    } else {
-      Log.w(TAG, "Benchmark result with id $id not found.")
+    updateResult(id) {
+      it.copy(expanded = expanded, basicInfoExpanded = expanded, statsExpanded = expanded)
     }
   }
 
   fun setBasicInfoExpanded(id: String, expanded: Boolean) {
-    val newResults = _uiState.value.results.toMutableList()
-    val index = newResults.indexOfFirst { it.id == id }
-    if (index != -1) {
-      newResults[index] = newResults[index].copy(basicInfoExpanded = expanded)
-      _uiState.update { _uiState.value.copy(results = newResults) }
-    } else {
-      Log.w(TAG, "Benchmark result with id $id not found.")
-    }
+    updateResult(id) { it.copy(basicInfoExpanded = expanded) }
   }
 
   fun setStatsExpanded(id: String, expanded: Boolean) {
-    val newResults = _uiState.value.results.toMutableList()
-    val index = newResults.indexOfFirst { it.id == id }
-    if (index != -1) {
-      newResults[index] = newResults[index].copy(statsExpanded = expanded)
-      _uiState.update { _uiState.value.copy(results = newResults) }
-    } else {
-      Log.w(TAG, "Benchmark result with id $id not found.")
-    }
+    updateResult(id) { it.copy(statsExpanded = expanded) }
   }
 
   fun expandAll() {
-    val newResults = _uiState.value.results.toMutableList()
-    for (i in newResults.indices) {
-      newResults[i] =
-        newResults[i].copy(expanded = true, statsExpanded = true, basicInfoExpanded = true)
+    _uiState.update { state ->
+      state.copy(
+        results =
+          state.results.map {
+            it.copy(expanded = true, statsExpanded = true, basicInfoExpanded = true)
+          }
+      )
     }
-    _uiState.update { _uiState.value.copy(results = newResults) }
   }
 
   fun collapseAll() {
-    val newResults = _uiState.value.results.toMutableList()
-    for (i in newResults.indices) {
-      newResults[i] =
-        newResults[i].copy(expanded = false, statsExpanded = false, basicInfoExpanded = false)
+    _uiState.update { state ->
+      state.copy(
+        results =
+          state.results.map {
+            it.copy(expanded = false, statsExpanded = false, basicInfoExpanded = false)
+          }
+      )
     }
-    _uiState.update { _uiState.value.copy(results = newResults) }
   }
 
   fun setAggregation(id: String, aggregation: Aggregation) {
-    val newResults = _uiState.value.results.toMutableList()
-    val index = newResults.indexOfFirst { it.id == id }
-    if (index >= 0) {
-      newResults[index] = newResults[index].copy(aggregation = aggregation)
-      if (uiState.value.baselineResult?.id == newResults[index].id) {
-        _uiState.update { _uiState.value.copy(baselineResult = newResults[index]) }
-      }
+    _uiState.update { state ->
+      val newResults =
+        state.results.map { if (it.id == id) it.copy(aggregation = aggregation) else it }
+      state.copy(
+        results = newResults,
+        baselineResult =
+          if (state.baselineResult?.id == id) {
+            newResults.firstOrNull { it.id == id } ?: state.baselineResult
+          } else {
+            state.baselineResult
+          },
+      )
     }
-    _uiState.update { _uiState.value.copy(results = newResults) }
   }
 
   private fun calculateValueSeries(values: List<Double>): ValueSeries {
@@ -502,11 +564,13 @@ constructor(
         supportImage = false,
         supportAudio = false,
         onDone = { error ->
-          if (model.instance != null) {
-            continuation.resume(true)
-          } else {
-            Log.e(TAG, "Failed to initialize model for benchmark: $error")
-            continuation.resume(false)
+          if (continuation.isActive) {
+            if (model.instance != null) {
+              continuation.resume(true)
+            } else {
+              Log.e(TAG, "Failed to initialize model for benchmark: $error")
+              continuation.resume(false)
+            }
           }
         },
         systemInstruction = null,

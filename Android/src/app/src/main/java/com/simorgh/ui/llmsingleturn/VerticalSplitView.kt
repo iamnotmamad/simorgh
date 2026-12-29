@@ -38,7 +38,9 @@ fun VerticalSplitView(
   minBottomHeight: Dp = 200.dp,
   handleThickness: Dp = 20.dp,
 ) {
-  var splitRatio by remember { mutableFloatStateOf(initialRatio) }
+  // weight() requires a positive value: an initial ratio of 0/1 (or NaN)
+  // crashed the first composition.
+  var splitRatio by remember { mutableFloatStateOf(if (initialRatio.isNaN()) 0.5f else initialRatio.coerceIn(0.05f, 0.95f)) }
   var columnHeightPx by remember { mutableFloatStateOf(0f) }
   var columnHeightDp by remember { mutableStateOf(0.dp) }
   val localDensity = LocalDensity.current
@@ -60,16 +62,27 @@ fun VerticalSplitView(
           .background(MaterialTheme.customColors.agentBubbleBgColor)
           .pointerInput(Unit) {
             detectDragGestures { change, dragAmount ->
-              val newTopHeightPx = columnHeightPx * splitRatio + dragAmount.y
-              var newTopHeightDp = with(localDensity) { newTopHeightPx.toDp() }
-              if (newTopHeightDp < minTopHeight) {
-                newTopHeightDp = minTopHeight
-              }
-              if (columnHeightDp - newTopHeightDp < minBottomHeight) {
-                newTopHeightDp = columnHeightDp - minBottomHeight
-              }
-              splitRatio = newTopHeightDp / columnHeightDp
               change.consume()
+              // Dragging before the first layout (columnHeightDp == 0) divided
+              // by zero and produced a NaN/Infinity ratio, crashing weight().
+              if (columnHeightDp <= 0.dp || columnHeightPx <= 0f) {
+                return@detectDragGestures
+              }
+              val newTopHeightPx = columnHeightPx * splitRatio + dragAmount.y
+              val newTopHeightDp = with(localDensity) { newTopHeightPx.toDp() }
+              // On short screens (landscape, keyboard open) minTop + minBottom
+              // can exceed the column height. Applying both clamps in sequence
+              // let the second one override the first and pushed the ratio
+              // below 0 or above 1, so weight() threw. Scale the minimums
+              // down to fit and clamp the ratio itself as a final guard.
+              val effectiveMinTop = minOf(minTopHeight, columnHeightDp / 2)
+              val effectiveMinBottom = minOf(minBottomHeight, columnHeightDp / 2)
+              val clampedTopDp =
+                newTopHeightDp.coerceIn(
+                  effectiveMinTop,
+                  columnHeightDp - effectiveMinBottom,
+                )
+              splitRatio = (clampedTopDp / columnHeightDp).coerceIn(0.05f, 0.95f)
             }
           },
       contentAlignment = Alignment.Center,

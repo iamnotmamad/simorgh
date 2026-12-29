@@ -7,6 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -14,8 +17,13 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkInfo
@@ -67,6 +75,43 @@ class DefaultDownloadRepository(
   private val lifecycleProvider: AppLifecycleProvider,
 ) : DownloadRepository {
   private val workManager = WorkManager.getInstance(context)
+
+  /**
+   * LiveData observers registered via observeForever, keyed by worker id.
+   *
+   * observeForever observers are never removed automatically: without this registry every
+   * download leaked an observer (holding the model, task and status callback) for the life of
+   * the process, and re-observing a finished worker immediately replayed its terminal state,
+   * duplicating the success/failure notification and analytics event.
+   */
+  private data class ObservedDownload(
+    val modelName: String,
+    val liveData: LiveData<WorkInfo>,
+    val observer: Observer<WorkInfo>,
+  )
+
+  private val observedDownloads = mutableMapOf<UUID, ObservedDownload>()
+
+  private fun removeDownloadObserver(workerId: UUID) {
+    val observed = synchronized(observedDownloads) { observedDownloads.remove(workerId) } ?: return
+    // LiveData.removeObserver must run on the main thread, but cancelAll() is called from
+    // Dispatchers.IO (loadModelAllowlist -> processPendingDownloads). Posting the removal
+    // before cancelling still wins the race: it is enqueued on the main handler ahead of the
+    // CANCELLED update WorkManager posts afterwards.
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      observed.liveData.removeObserver(observed.observer)
+    } else {
+      Handler(Looper.getMainLooper()).post { observed.liveData.removeObserver(observed.observer) }
+    }
+  }
+
+  private fun removeDownloadObservers(modelName: String? = null) {
+    val workerIds =
+      synchronized(observedDownloads) {
+        observedDownloads.filterValues { modelName == null || it.modelName == modelName }.keys.toList()
+      }
+    workerIds.forEach { removeDownloadObserver(it) }
+  }
   /**
    * Stores the start time of a model download.
    *
@@ -84,7 +129,11 @@ class DefaultDownloadRepository(
   ) {
     // Create input data.
     val builder = Data.Builder()
-    val totalBytes = model.totalBytes + model.extraDataFiles.sumOf { it.sizeInBytes }
+    // model.totalBytes already includes the extra data files (see Model.preProcess),
+    // so adding them again double-counted them: progress never reached 100% and the
+    // remaining-time estimate was inflated for models with extra files. Compute from
+    // the raw sizes so the value is also right before preProcess() has run.
+    val totalBytes = model.sizeInBytes + model.extraDataFiles.sumOf { it.sizeInBytes }
     val inputDataBuilder =
       builder
         .putString(KEY_MODEL_NAME, model.name)
@@ -117,6 +166,14 @@ class DefaultDownloadRepository(
     val downloadWorkRequest =
       OneTimeWorkRequestBuilder<DownloadWorker>()
         .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        // Wait for connectivity instead of failing instantly while offline,
+        // and retry transient failures with exponential backoff (the worker
+        // returns Result.retry() for those). Resume via the ".tmp" file makes
+        // each retry continue where the previous attempt stopped.
+        .setConstraints(
+          Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        )
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
         .setInputData(inputData)
         .addTag("$MODEL_NAME_TAG:${model.name}")
         .addTag("$TASK_ID_TAG:${task?.id ?: ""}")
@@ -124,8 +181,9 @@ class DefaultDownloadRepository(
 
     val workerId = downloadWorkRequest.id
 
-    // Start!
-    workManager.enqueueUniqueWork(model.name, ExistingWorkPolicy.REPLACE, downloadWorkRequest)
+    // Start! KEEP (not REPLACE): a double tap or a second screen requesting
+    // the same model must not cancel and restart the running download.
+    workManager.enqueueUniqueWork(model.name, ExistingWorkPolicy.KEEP, downloadWorkRequest)
 
     // Observe progress.
     observerWorkerProgress(
@@ -137,10 +195,26 @@ class DefaultDownloadRepository(
   }
 
   override fun cancelDownloadModel(model: Model) {
+    // Drop the observer first so the CANCELLED callback cannot fire after the caller has
+    // already deleted the model / restarted the download and clobber the newer status.
+    removeDownloadObservers(modelName = model.name)
+    // The observer is gone, so the CANCELLED callback that normally clears the
+    // recorded start time will never fire. Clear it here, otherwise the next
+    // download of this model would keep the stale start (ENQUEUED only records
+    // a start when none exists) and report a hugely inflated duration.
+    downloadStartTimeSharedPreferences.edit { remove(model.name) }
     workManager.cancelAllWorkByTag("$MODEL_NAME_TAG:${model.name}")
   }
 
   override fun cancelAll(onComplete: () -> Unit) {
+    // Same stale-callback guard as cancelDownloadModel: processPendingDownloads cancels
+    // everything and immediately restarts partial downloads, and a late CANCELLED from the
+    // old worker used to overwrite the new download's IN_PROGRESS status.
+    removeDownloadObservers()
+    // Same stale-start guard as cancelDownloadModel, for every model: the
+    // removed observers will never clear their recorded start times, and the
+    // downloads restarted right after this must record a fresh start.
+    downloadStartTimeSharedPreferences.edit { clear() }
     workManager
       .cancelAllWork()
       .result
@@ -153,17 +227,42 @@ class DefaultDownloadRepository(
     model: Model,
     onStatusUpdated: (model: Model, status: ModelDownloadStatus) -> Unit,
   ) {
-    workManager.getWorkInfoByIdLiveData(workerId).observeForever { workInfo ->
+    // Re-observing the same worker replaces the previous observer instead of stacking a
+    // second one that would replay the current state.
+    removeDownloadObserver(workerId)
+    val liveData = workManager.getWorkInfoByIdLiveData(workerId)
+    val observer = Observer<WorkInfo> { workInfo ->
       if (workInfo != null) {
         when (workInfo.state) {
           WorkInfo.State.ENQUEUED -> {
-            downloadStartTimeSharedPreferences.edit {
-              putLong(model.name, System.currentTimeMillis())
-            }
-            firebaseAnalytics?.logEvent(
-              SimorghEvent.MODEL_DOWNLOAD.id,
-              bundleOf("event_type" to "start", "model_id" to model.name),
+            // Report IN_PROGRESS while queued too; otherwise the UI keeps
+            // showing NOT_DOWNLOADED until the first byte arrives and the
+            // user can start the same download a second time.
+            onStatusUpdated(
+              model,
+              ModelDownloadStatus(
+                status = ModelDownloadStatusType.IN_PROGRESS,
+                totalBytes = model.totalBytes,
+              ),
             )
+            // Only the first ENQUEUED records the start (and logs "start"):
+            // WorkManager replays ENQUEUED when the observer is re-registered
+            // after a process restart and again before a backoff retry, and
+            // overwriting the start each time under-reported the duration
+            // and duplicated the start event.
+            if (
+              shouldRecordDownloadStart(
+                downloadStartTimeSharedPreferences.getLong(model.name, 0L)
+              )
+            ) {
+              downloadStartTimeSharedPreferences.edit {
+                putLong(model.name, System.currentTimeMillis())
+              }
+              firebaseAnalytics?.logEvent(
+                SimorghEvent.MODEL_DOWNLOAD.id,
+                bundleOf("event_type" to "start", "model_id" to model.name),
+              )
+            }
           }
 
           WorkInfo.State.RUNNING -> {
@@ -173,7 +272,7 @@ class DefaultDownloadRepository(
             val startUnzipping = workInfo.progress.getBoolean(KEY_MODEL_START_UNZIPPING, false)
 
             if (!startUnzipping) {
-              if (receivedBytes != 0L) {
+              run {
                 onStatusUpdated(
                   model,
                   ModelDownloadStatus(
@@ -203,17 +302,7 @@ class DefaultDownloadRepository(
               modelName = model.name,
             )
 
-            val startTime = downloadStartTimeSharedPreferences.getLong(model.name, 0L)
-            val duration = System.currentTimeMillis() - startTime
-            firebaseAnalytics?.logEvent(
-              SimorghEvent.MODEL_DOWNLOAD.id,
-              bundleOf(
-                "event_type" to "success",
-                "model_id" to model.name,
-                "duration_ms" to duration,
-              ),
-            )
-            downloadStartTimeSharedPreferences.edit { remove(model.name) }
+            logDownloadFinished(eventType = "success", modelName = model.name)
           }
 
           WorkInfo.State.FAILED,
@@ -231,7 +320,14 @@ class DefaultDownloadRepository(
                 title = context.getString(R.string.notification_title_fail),
                 text = context.getString(R.string.notification_content_fail).format(model.name),
                 taskId = "",
-                modelName = "",
+                // The model name is the notification identity here:
+                // sendNotification derives both the PendingIntent request
+                // code and the notification id from taskId + modelName, so
+                // passing "" for both made every model's failure
+                // notification share one id and silently replace the
+                // previous model's. The empty taskId still opens the main
+                // screen on tap, as before.
+                modelName = model.name,
               )
             }
             onStatusUpdated(
@@ -239,24 +335,52 @@ class DefaultDownloadRepository(
               ModelDownloadStatus(status = status, errorMessage = errorMessage),
             )
 
-            val startTime = downloadStartTimeSharedPreferences.getLong(model.name, 0L)
-            val duration = System.currentTimeMillis() - startTime
             // TODO: Add failure reasons
-            firebaseAnalytics?.logEvent(
-              SimorghEvent.MODEL_DOWNLOAD.id,
-              bundleOf(
-                "event_type" to "failure",
-                "model_id" to model.name,
-                "duration_ms" to duration,
-              ),
-            )
-            downloadStartTimeSharedPreferences.edit { remove(model.name) }
+            logDownloadFinished(eventType = "failure", modelName = model.name)
           }
 
           else -> {}
         }
+        if (workInfo.state.isFinished) {
+          removeDownloadObserver(workerId)
+        }
       }
     }
+    synchronized(observedDownloads) {
+      observedDownloads[workerId] =
+        ObservedDownload(modelName = model.name, liveData = liveData, observer = observer)
+    }
+    liveData.observeForever(observer)
+  }
+
+  /**
+   * Logs the terminal download event and clears the recorded start time.
+   *
+   * `duration_ms` is omitted when there is no trustworthy start time (never
+   * recorded, already cleared, or in the future after the clock moved
+   * backwards): the old `now - startTime` reported a ~55-year duration for a
+   * missing start (0) and a negative one for a future start.
+   */
+  private fun logDownloadFinished(eventType: String, modelName: String) {
+    val startTime = downloadStartTimeSharedPreferences.getLong(modelName, 0L)
+    val duration =
+      validDownloadDurationMillis(
+        startTimeMillis = startTime,
+        nowMillis = System.currentTimeMillis(),
+      )
+    firebaseAnalytics?.logEvent(
+      SimorghEvent.MODEL_DOWNLOAD.id,
+      if (duration != null) {
+        bundleOf(
+          "event_type" to eventType,
+          "model_id" to modelName,
+          "duration_ms" to duration,
+        )
+      } else {
+        bundleOf("event_type" to eventType, "model_id" to modelName)
+      },
+    )
+    downloadStartTimeSharedPreferences.edit { remove(modelName) }
   }
 
   private fun sendNotification(title: String, text: String, taskId: String, modelName: String) {
@@ -279,29 +403,48 @@ class DefaultDownloadRepository(
     val intent: Intent
     if (taskId.isEmpty()) {
       // If taskId is empty, it's a failed download. Just open the app's main screen.
-      intent = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+      // getLaunchIntentForPackage can return null; the !! used to crash the
+      // download-completion notification path in that case.
+      intent =
+        context.packageManager.getLaunchIntentForPackage(context.packageName)
+          ?: Intent(Intent.ACTION_MAIN).setPackage(context.packageName)
     }
     // Download from global model manager. Open the global model manager screen.
     else if (taskId == DOWNLOAD_FROM_GLOBAL_MODEL_MANAGER_TASK_ID) {
       intent =
         Intent(Intent.ACTION_VIEW, "simorgh://global_model_manager".toUri())
-          .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+          .apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            // Keep the tap inside this app: another app claiming the simorgh scheme
+            // must not be able to intercept notification taps.
+            setPackage(context.packageName)
+          }
     } else {
-
-      // Otherwise, create the deep link as before.
+      // Build the deep link with encoded path segments. Model names contain spaces
+      // ("Gemma 3 1B IT") and an imported model name can contain '/', which used to
+      // add a path segment and make the tap silently do nothing (the nav graph reads
+      // taskId/modelName from the last two segments).
+      val deeplink =
+        Uri.Builder()
+          .scheme("simorgh")
+          .authority("model")
+          .appendPath(taskId)
+          .appendPath(modelName)
+          .build()
       intent =
-        Intent(
-            Intent.ACTION_VIEW,
-            "simorgh://model/$taskId/${modelName}".toUri(),
-          )
-          .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+        Intent(Intent.ACTION_VIEW, deeplink).apply {
+          flags = Intent.FLAG_ACTIVITY_NEW_TASK
+          setPackage(context.packageName)
+        }
     }
 
     // Create a PendingIntent
     val pendingIntent: PendingIntent =
       PendingIntent.getActivity(
         context,
-        0,
+        // Distinct request code per model/task, otherwise every download
+        // notification shares (and overwrites) the same PendingIntent.
+        (taskId + modelName).hashCode(),
         intent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
@@ -325,7 +468,9 @@ class DefaultDownloadRepository(
         // Permission not granted, return or handle accordingly. In real app, request permission.
         return
       }
-      notify(1, builder.build())
+      // One notification id per model: id 1 for everything meant parallel
+      // downloads overwrote each other's success/failure notifications.
+      notify((taskId + modelName).hashCode(), builder.build())
     }
   }
 }

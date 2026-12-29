@@ -154,6 +154,22 @@ fun ChatView(
   val scope = rememberCoroutineScope()
   var navigatingUp by remember { mutableStateOf(false) }
 
+  // A history load deserializes on IO (image/audio files) and only then
+  // replaces the messages and currentSessionId. Nothing identified which
+  // load was still wanted, so a slower earlier load landing after a newer
+  // load, a new-chat, a clear-all or a delete silently won: the wrong
+  // session opened, or a just-deleted session came back and the next save
+  // resurrected it in storage. Every history action bumps the generation;
+  // a load applies only if its generation is still current (and the model
+  // it was started for is still selected). historyLoadInFlight tracks
+  // whether the resetting flag is owned by a load, so a superseding action
+  // that runs no reset of its own (deleting another session) can clear it
+  // instead of leaving sending disabled forever, while a stale load never
+  // clears a newer load's/reset's flag. All of this runs on the main
+  // thread (clicks and the load coroutine's resumption).
+  var historyLoadGeneration by remember { mutableIntStateOf(0) }
+  var historyLoadInFlight by remember { mutableStateOf(false) }
+
   val handleNavigateUp = {
     navigatingUp = true
     navigateUp()
@@ -217,10 +233,28 @@ fun ChatView(
                 },
               )
 
+              val loadGeneration = ++historyLoadGeneration
+              historyLoadInFlight = true
               scope.launch {
                 viewModel.setIsResettingSession(true)
                 val messages =
                   withContext(Dispatchers.IO) { deserializeProtoMessages(session.messagesList) }
+                if (loadGeneration != historyLoadGeneration) {
+                  // Superseded while deserializing; the newer action owns
+                  // the messages, the session id and the resetting flag.
+                  return@launch
+                }
+                historyLoadInFlight = false
+                if (
+                  modelManagerViewModel.uiState.value.selectedModel.name != selectedModel.name
+                ) {
+                  // The user switched models mid-load. Applying would put
+                  // this session's messages under the old model while
+                  // currentSessionId points at it, so the next save of the
+                  // new model's chat would overwrite this stored session.
+                  viewModel.setIsResettingSession(false)
+                  return@launch
+                }
                 viewModel.clearAllMessages(selectedModel)
                 for (msg in messages) {
                   viewModel.addMessage(selectedModel, msg)
@@ -234,6 +268,16 @@ fun ChatView(
             scope.launch { drawerState.close() }
           },
           onHistoryItemDeleted = { sessionId ->
+            historyLoadGeneration++
+            if (historyLoadInFlight) {
+              historyLoadInFlight = false
+              if (sessionId != viewModel.currentSessionId) {
+                // No reset runs for deleting another session, so clear the
+                // flag the superseded load set. Deleting the current
+                // session resets below and owns the flag.
+                viewModel.setIsResettingSession(false)
+              }
+            }
             viewModel.deleteSession(sessionId, context)
             if (sessionId == viewModel.currentSessionId) {
               onResetSessionClicked(selectedModel, emptyList(), /* clearHistory= */ true) {}
@@ -244,6 +288,8 @@ fun ChatView(
             viewModel.renameSession(sessionId, newTitle)
           },
           onHistoryItemsDeleteAll = {
+            historyLoadGeneration++
+            historyLoadInFlight = false
             viewModel.clearAllSessions(context)
             onResetSessionClicked(selectedModel, emptyList(), /* clearHistory= */ true) {}
             viewModel.currentSessionId = UUID.randomUUID().toString()
@@ -264,6 +310,8 @@ fun ChatView(
               },
             )
 
+            historyLoadGeneration++
+            historyLoadInFlight = false
             onResetSessionClicked(selectedModel, emptyList(), /* clearHistory= */ true) {}
             viewModel.currentSessionId = UUID.randomUUID().toString()
             scope.launch { drawerState.close() }
@@ -431,6 +479,7 @@ fun ChatView(
 
               // Bottom items: Share, Copy, Save.
               val copySuccessMsg = stringResource(R.string.snackbar_copy_to_clipboard_success)
+              val copyFailedMsg = stringResource(R.string.snackbar_copy_to_clipboard_failed)
               val saveSuccessMsg = stringResource(R.string.snackbar_save_to_album_success)
               val saveFailedMsg = stringResource(R.string.snackbar_save_to_album_failed)
               Row(
@@ -466,8 +515,8 @@ fun ChatView(
                   onClick = {
                     curBitmap?.let { bitmap ->
                       scope.launch {
-                        context.copyBitmapToClipboard(bitmap)
-                        dialogSnackbarHostState.showSnackbar(copySuccessMsg)
+                        val copied = context.copyBitmapToClipboard(bitmap)
+                        dialogSnackbarHostState.showSnackbar(if (copied) copySuccessMsg else copyFailedMsg)
                       }
                     }
                   },
@@ -540,7 +589,7 @@ fun ChatView(
 /**
  * Helper function to construct the first message when a session is restored from history.
  */
-private fun buildFirstMessageWithHistory(
+internal fun buildFirstMessageWithHistory(
   history: List<ChatMessage>,
   originalShortMessage: ChatMessageText,
 ): ChatMessageText? {
@@ -570,6 +619,53 @@ private fun buildFirstMessageWithHistory(
   )
 }
 
+// Restored session media is read from files the session proto points at.
+// Decoding/reading them unbounded meant one oversized or corrupt file (or a
+// long session with many full-size images, all decoded up front) OOM-crashed
+// the app every time that history entry was opened. Live attachments are at
+// most 1024px (picker) / 2048px (skill results) and clips are capped at
+// MAX_AUDIO_CLIP_DURATION_SEC (30s, ~1MB of 16kHz PCM), so these bounds do
+// not change any legitimately saved session.
+private const val MAX_RESTORED_IMAGE_DIMENSION = 2048
+private const val MAX_RESTORED_AUDIO_BYTES = 16L * 1024 * 1024
+
+private fun decodeBoundedBitmapFile(path: String): Bitmap? {
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  BitmapFactory.decodeFile(path, bounds)
+  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+    return null
+  }
+  var sampleSize = 1
+  while (
+    bounds.outWidth / sampleSize > MAX_RESTORED_IMAGE_DIMENSION ||
+      bounds.outHeight / sampleSize > MAX_RESTORED_IMAGE_DIMENSION
+  ) {
+    sampleSize *= 2
+  }
+  val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+  return BitmapFactory.decodeFile(path, options)
+}
+
+private fun readBoundedAudioFile(path: String): ByteArray? {
+  val file = File(path)
+  val length = file.length()
+  if (length <= 0L || length > MAX_RESTORED_AUDIO_BYTES) {
+    return null
+  }
+  val bytes = file.readBytes()
+  // The file could have grown between length() and the read.
+  return bytes.takeIf { it.size.toLong() <= MAX_RESTORED_AUDIO_BYTES }
+}
+
+internal fun chatSideFromProto(side: com.simorgh.proto.ChatSideProto): ChatSide {
+  return when (side) {
+    com.simorgh.proto.ChatSideProto.CHAT_SIDE_USER -> ChatSide.USER
+    com.simorgh.proto.ChatSideProto.CHAT_SIDE_MODEL -> ChatSide.AGENT
+    com.simorgh.proto.ChatSideProto.CHAT_SIDE_SYSTEM -> ChatSide.SYSTEM
+    else -> ChatSide.AGENT
+  }
+}
+
 /**
  * Deserializes a list of [com.simorgh.proto.ChatMessageProto] into a list of [ChatMessage].
  */
@@ -577,13 +673,7 @@ private fun deserializeProtoMessages(
   protos: List<com.simorgh.proto.ChatMessageProto>
 ): List<ChatMessage> {
   return protos.mapNotNull { proto ->
-    val side =
-      when (proto.side) {
-        com.simorgh.proto.ChatSideProto.CHAT_SIDE_USER -> ChatSide.USER
-        com.simorgh.proto.ChatSideProto.CHAT_SIDE_MODEL -> ChatSide.AGENT
-        com.simorgh.proto.ChatSideProto.CHAT_SIDE_SYSTEM -> ChatSide.SYSTEM
-        else -> ChatSide.AGENT
-      }
+    val side = chatSideFromProto(proto.side)
 
     when (proto.messageType) {
       "TEXT" ->
@@ -607,11 +697,16 @@ private fun deserializeProtoMessages(
       "WARNING" -> ChatMessageWarning(content = proto.content)
       "ERROR" -> ChatMessageError(content = proto.content)
       "IMAGE" -> {
-        val bitmaps =
+        // Keep each decoded bitmap paired with its own path: a missing or
+        // corrupt file used to drop out of bitmaps but stay in
+        // persistedPaths, so every re-save re-registered the dead path
+        // forever and the two lists no longer lined up.
+        val restoredImages =
           proto.imageFilePathsList.mapNotNull { path ->
-            runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+            runCatching { decodeBoundedBitmapFile(path) }.getOrNull()?.let { path to it }
           }
-        if (bitmaps.isEmpty()) return@mapNotNull null
+        if (restoredImages.isEmpty()) return@mapNotNull null
+        val bitmaps = restoredImages.map { it.second }
         ChatMessageImage(
           bitmaps = bitmaps,
           imageBitMaps = bitmaps.map { it.asImageBitmap() },
@@ -619,17 +714,19 @@ private fun deserializeProtoMessages(
           latencyMs = proto.latencyMs,
           accelerator = proto.accelerator,
           hideSenderLabel = proto.hideSenderLabel,
-          persistedPaths = proto.imageFilePathsList,
+          persistedPaths = restoredImages.map { it.first },
         )
       }
       "AUDIO_CLIP" -> {
         val audioClipProto = proto.audioClipsList.firstOrNull() ?: return@mapNotNull null
         val audioData =
-          runCatching { File(audioClipProto.filePath).readBytes() }.getOrNull()
+          runCatching { readBoundedAudioFile(audioClipProto.filePath) }.getOrNull()
             ?: return@mapNotNull null
         ChatMessageAudioClip(
           audioData = audioData,
-          sampleRate = audioClipProto.sampleRate,
+          // A stored 0/negative rate made duration Infinity and produced an
+          // invalid WAV header when the clip was re-sent to the model.
+          sampleRate = audioClipProto.sampleRate.takeIf { it > 0 } ?: 16000,
           side = side,
           latencyMs = proto.latencyMs,
           persistedPath = audioClipProto.filePath,

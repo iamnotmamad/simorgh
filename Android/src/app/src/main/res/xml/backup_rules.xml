@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- user_data.pb holds skill secrets and Hugging Face access/refresh
+         tokens in plain text; keep it out of cloud backup. -->
+    <exclude domain="file" path="datastore/user_data.pb"/>
+    <!-- Chat media belongs to saved sessions; keep it out of cloud backup. -->
+    <exclude domain="file" path="chat_media/"/>
 </full-backup-content>

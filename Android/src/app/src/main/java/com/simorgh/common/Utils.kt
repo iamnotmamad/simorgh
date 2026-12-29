@@ -62,8 +62,9 @@ fun processLlmResponse(response: String): String {
 }
 
 inline fun <reified T> getJsonResponse(url: String): JsonObjAndTextContent<T>? {
+  var connection: HttpURLConnection? = null
   try {
-    val connection = URL(url).openConnection() as HttpURLConnection
+    connection = URL(url).openConnection() as HttpURLConnection
     connection.requestMethod = "GET"
     connection.connectTimeout = 5000 // 5 seconds
     connection.readTimeout = 5000    // 5 seconds
@@ -71,8 +72,30 @@ inline fun <reified T> getJsonResponse(url: String): JsonObjAndTextContent<T>? {
 
     val responseCode = connection.responseCode
     if (responseCode == HttpURLConnection.HTTP_OK) {
-      val inputStream = connection.inputStream
-      val response = inputStream.bufferedReader().use { it.readText() }
+      // Bounded read: these endpoints return small JSON documents (skill allowlist,
+      // latest-release info). readText() with no cap let a broken or hostile server
+      // OOM the app, and Android's transparent gzip decompression means even a small
+      // compressed body can expand without limit.
+      val maxJsonBytes = 4 * 1024 * 1024
+      if (connection.contentLengthLong > maxJsonBytes) {
+        Log.e("AGUtils", "JSON response too large: ${connection.contentLengthLong} bytes")
+        return null
+      }
+      val response =
+        connection.inputStream.use { stream ->
+          val out = java.io.ByteArrayOutputStream()
+          val buffer = ByteArray(16 * 1024)
+          while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            if (out.size() + read > maxJsonBytes) {
+              Log.e("AGUtils", "JSON response exceeded $maxJsonBytes bytes; aborting")
+              return null
+            }
+            out.write(buffer, 0, read)
+          }
+          out.toString(Charsets.UTF_8.name())
+        }
 
       val jsonObj = parseJson<T>(response)
       return if (jsonObj != null) {
@@ -85,6 +108,8 @@ inline fun <reified T> getJsonResponse(url: String): JsonObjAndTextContent<T>? {
     }
   } catch (e: Exception) {
     Log.e("AGUtils", "Error when getting or parsing json response", e)
+  } finally {
+    connection?.disconnect()
   }
 
   return null
@@ -115,62 +140,51 @@ fun convertWavToMonoWithMaxSeconds(
       } else {
         context.contentResolver.openInputStream(stereoUri)
       }) ?: return null
-    val originalBytes = inputStream.readBytes()
-    inputStream.close()
-
-    // Read WAV header
-    if (originalBytes.size < 44) {
-      // Not a valid WAV file
-      Log.e(TAG, "Not a valid wav file")
-      return null
+    // Bounded read: only the first maxSeconds are ever used, so reading a whole
+    // (potentially hundreds of MB) wav into memory first could OOM before the trim.
+    // 64 MB covers 30 s even at 192 kHz / 32-bit / stereo with room for metadata
+    // chunks; the parser clamps the data chunk to what was actually read.
+    val maxWavBytes = 64 * 1024 * 1024
+    val originalBytes = inputStream.use { stream ->
+      val out = java.io.ByteArrayOutputStream()
+      val buffer = ByteArray(64 * 1024)
+      while (out.size() < maxWavBytes) {
+        val read = stream.read(buffer, 0, minOf(buffer.size, maxWavBytes - out.size()))
+        if (read < 0) break
+        out.write(buffer, 0, read)
+      }
+      out.toByteArray()
     }
 
-    val headerBuffer = ByteBuffer.wrap(originalBytes, 0, 44).order(ByteOrder.LITTLE_ENDIAN)
-    val channels = headerBuffer.getShort(22)
-    var sampleRate = headerBuffer.getInt(24)
-    val bitDepth = headerBuffer.getShort(34)
-    Log.d(TAG, "File metadata: channels: $channels, sampleRate: $sampleRate, bitDepth: $bitDepth")
+    // Walk the RIFF chunks instead of assuming a canonical 44-byte header: files with
+    // LIST/fact/bext chunks or a 40-byte extensible fmt chunk used to decode as noise,
+    // and non-PCM wav files (float, A-law) were silently treated as 16-bit PCM.
+    val wav = parseWavPcm(originalBytes)
+    if (wav == null) {
+      Log.e(TAG, "Not a supported PCM wav file")
+      return null
+    }
+    Log.d(
+      TAG,
+      "File metadata: channels: ${wav.channels}, sampleRate: ${wav.sampleRate}, " +
+        "bitDepth: ${wav.bitDepth}",
+    )
 
-    // Normalize audio to 16-bit.
-    val audioDataBytes = originalBytes.copyOfRange(fromIndex = 44, toIndex = originalBytes.size)
-    var sixteenBitBytes: ByteArray =
-      if (bitDepth.toInt() == 8) {
-        Log.d(TAG, "Converting 8-bit audio to 16-bit.")
-        convert8BitTo16Bit(audioDataBytes)
-      } else {
-        // Assume 16-bit or other format that can be handled directly
-        audioDataBytes
-      }
-
-    // Convert byte array to short array for processing
-    val shortBuffer =
-      ByteBuffer.wrap(sixteenBitBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-    var pcmSamples = ShortArray(shortBuffer.remaining())
-    shortBuffer.get(pcmSamples)
+    // Decode only the frames that survive the maxSeconds trim below. Trimming
+    // after resampling meant a long 8 kHz (or corrupt low-rate) wav was first
+    // upsampled whole -- a 64 MB read could become hundreds of MB of samples
+    // and OOM before the trim ever ran.
+    val maxInputFrames = maxWavInputFrames(maxSeconds, wav.sampleRate)
+    var monoSamples = decodeWavToMono16(originalBytes, wav, maxFrames = maxInputFrames)
+    var sampleRate = wav.sampleRate
 
     // Resample if sample rate is less than 16000 Hz ---
     if (sampleRate < SAMPLE_RATE) {
       Log.d(TAG, "Resampling from $sampleRate Hz to $SAMPLE_RATE Hz.")
-      pcmSamples = resample(pcmSamples, sampleRate, SAMPLE_RATE, channels.toInt())
+      monoSamples = resample(monoSamples, sampleRate, SAMPLE_RATE, channels = 1)
       sampleRate = SAMPLE_RATE
-      Log.d(TAG, "Resampling complete. New sample count: ${pcmSamples.size}")
+      Log.d(TAG, "Resampling complete. New sample count: ${monoSamples.size}")
     }
-
-    // Convert stereo to mono if necessary
-    var monoSamples =
-      if (channels.toInt() == 2) {
-        Log.d(TAG, "Converting stereo to mono.")
-        val mono = ShortArray(pcmSamples.size / 2)
-        for (i in mono.indices) {
-          val left = pcmSamples[i * 2]
-          val right = pcmSamples[i * 2 + 1]
-          mono[i] = ((left + right) / 2).toShort()
-        }
-        mono
-      } else {
-        Log.d(TAG, "Audio is already mono. No channel conversion needed.")
-        pcmSamples
-      }
 
     // Trim the audio to maxSeconds ---
     val maxSamples = maxSeconds * sampleRate
@@ -188,26 +202,12 @@ fun convertWavToMonoWithMaxSeconds(
   }
 }
 
-/** Converts 8-bit unsigned PCM audio data to 16-bit signed PCM. */
-private fun convert8BitTo16Bit(eightBitData: ByteArray): ByteArray {
-  // The new 16-bit data will be twice the size
-  val sixteenBitData = ByteArray(eightBitData.size * 2)
-  val buffer = ByteBuffer.wrap(sixteenBitData).order(ByteOrder.LITTLE_ENDIAN)
-
-  for (byte in eightBitData) {
-    // Convert the unsigned 8-bit byte (0-255) to a signed 16-bit short (-32768 to 32767)
-    // 1. Get the unsigned value by masking with 0xFF
-    // 2. Subtract 128 to center the waveform around 0 (range becomes -128 to 127)
-    // 3. Scale by 256 to expand to the 16-bit range
-    val unsignedByte = byte.toInt() and 0xFF
-    val sixteenBitSample = ((unsignedByte - 128) * 256).toShort()
-    buffer.putShort(sixteenBitSample)
-  }
-  return sixteenBitData
+internal fun maxWavInputFrames(maxSeconds: Int, sampleRate: Int): Int {
+  return (maxSeconds.toLong() * sampleRate).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 }
 
 /** Resamples PCM audio data from an original sample rate to a target sample rate. */
-private fun resample(
+internal fun resample(
   inputSamples: ShortArray,
   originalSampleRate: Int,
   targetSampleRate: Int,
@@ -218,20 +218,25 @@ private fun resample(
   }
 
   val ratio = targetSampleRate.toDouble() / originalSampleRate
-  val outputLength = (inputSamples.size * ratio).toInt()
-  val resampledData = ShortArray(outputLength)
+  // Samples are interleaved by channel; interpolate per channel. The previous
+  // implementation only filled the output for mono, so a stereo clip below the
+  // target rate (e.g. an 8 kHz stereo wav) came back as pure silence.
+  val inputFrames = inputSamples.size / channels
+  val outputFrames = (inputFrames * ratio).toInt()
+  val resampledData = ShortArray(outputFrames * channels)
 
-  if (channels == 1) { // Mono
-    for (i in resampledData.indices) {
-      val position = i / ratio
-      val index1 = floor(position).toInt()
-      val index2 = index1 + 1
-      val fraction = position - index1
-
-      val sample1 = if (index1 < inputSamples.size) inputSamples[index1].toDouble() else 0.0
-      val sample2 = if (index2 < inputSamples.size) inputSamples[index2].toDouble() else 0.0
-
-      resampledData[i] = (sample1 * (1 - fraction) + sample2 * fraction).toInt().toShort()
+  for (frame in 0 until outputFrames) {
+    val position = frame / ratio
+    val index1 = floor(position).toInt()
+    val index2 = index1 + 1
+    val fraction = position - index1
+    for (channel in 0 until channels) {
+      val sample1 =
+        if (index1 < inputFrames) inputSamples[index1 * channels + channel].toDouble() else 0.0
+      val sample2 =
+        if (index2 < inputFrames) inputSamples[index2 * channels + channel].toDouble() else 0.0
+      resampledData[frame * channels + channel] =
+        (sample1 * (1 - fraction) + sample2 * fraction).toInt().toShort()
     }
   }
 
@@ -255,16 +260,18 @@ fun calculatePeakAmplitude(buffer: ByteArray, bytesRead: Int): Int {
 }
 
 fun decodeSampledBitmapFromUri(context: Context, uri: Uri, reqWidth: Int, reqHeight: Int): Bitmap? {
+  fun openStream() =
+    if (uri.scheme == null || uri.scheme == "file") {
+      FileInputStream(uri.path ?: "")
+    } else {
+      context.contentResolver.openInputStream(uri)
+    }
+
   // First, decode with inJustDecodeBounds=true to check dimensions
   val options =
     BitmapFactory.Options().apply {
       inJustDecodeBounds = true
-      (if (uri.scheme == null || uri.scheme == "file") {
-          FileInputStream(uri.path ?: "")
-        } else {
-          context.contentResolver.openInputStream(uri)
-        })
-        ?.use { BitmapFactory.decodeStream(it, null, this) }
+      openStream()?.use { BitmapFactory.decodeStream(it, null, this) }
 
       // Calculate inSampleSize
       inSampleSize = calculateInSampleSize(this, reqWidth, reqHeight)
@@ -273,12 +280,26 @@ fun decodeSampledBitmapFromUri(context: Context, uri: Uri, reqWidth: Int, reqHei
       inJustDecodeBounds = false
     }
 
-  return (if (uri.scheme == null || uri.scheme == "file") {
-      FileInputStream(uri.path ?: "")
-    } else {
-      context.contentResolver.openInputStream(uri)
-    })
-    ?.use { BitmapFactory.decodeStream(it, null, options) }
+  val bitmap = openStream()?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
+
+  // Apply the EXIF orientation here so every caller gets an upright bitmap.
+  // Previously only the image picker rotated, and the same photo attached as a
+  // file reached the model sideways.
+  val orientation =
+    try {
+      openStream()?.use { stream ->
+        ExifInterface(stream)
+          .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+      } ?: ExifInterface.ORIENTATION_NORMAL
+    } catch (e: Exception) {
+      Log.w(TAG, "Failed to read EXIF orientation", e)
+      ExifInterface.ORIENTATION_NORMAL
+    }
+  val rotated = rotateBitmap(bitmap = bitmap, orientation = orientation)
+  if (rotated !== bitmap) {
+    bitmap.recycle()
+  }
+  return rotated
 }
 
 fun rotateBitmap(bitmap: Bitmap, orientation: Int): Bitmap {
@@ -303,14 +324,20 @@ fun rotateBitmap(bitmap: Bitmap, orientation: Int): Bitmap {
   return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
 }
 
-private fun calculateInSampleSize(
+internal fun calculateInSampleSize(
   options: BitmapFactory.Options,
   reqWidth: Int,
   reqHeight: Int,
+): Int = calculateInSampleSize(options.outWidth, options.outHeight, reqWidth, reqHeight)
+
+// Pure size math, split out so it can be unit-tested on the JVM:
+// BitmapFactory.Options cannot be constructed in local unit tests (stub jar).
+internal fun calculateInSampleSize(
+  width: Int,
+  height: Int,
+  reqWidth: Int,
+  reqHeight: Int,
 ): Int {
-  // Raw height and width of image
-  val height: Int = options.outHeight
-  val width: Int = options.outWidth
   var inSampleSize = 1
 
   if (height > reqHeight || width > reqWidth) {
@@ -342,11 +369,19 @@ fun readFileToByteBuffer(file: File): ByteBuffer? {
 }
 
 fun isPixel10(): Boolean {
-  return Build.MODEL != null && Build.MODEL.lowercase().contains("pixel 10")
+  return isPixel10(Build.MODEL)
+}
+
+internal fun isPixel10(model: String?): Boolean {
+  return model != null && model.lowercase().contains("pixel 10")
 }
 
 fun isPixelDevice(): Boolean {
-  return Build.MODEL != null && Build.MODEL.lowercase().contains("pixel")
+  return isPixelDevice(Build.MODEL)
+}
+
+internal fun isPixelDevice(model: String?): Boolean {
+  return model != null && model.lowercase().contains("pixel")
 }
 
 fun Modifier.clearFocusOnKeyboardDismiss(): Modifier = composed {
@@ -375,20 +410,27 @@ fun Modifier.clearFocusOnKeyboardDismiss(): Modifier = composed {
 }
 
 fun isAICoreSupported(allowedDeviceModels: Set<String>?): Boolean {
+  return isAICoreSupported(allowedDeviceModels, android.os.Build.MODEL)
+}
+
+internal fun isAICoreSupported(
+  allowedDeviceModels: Set<String>?,
+  currentModel: String?,
+): Boolean {
   if (allowedDeviceModels.isNullOrEmpty()) {
     Log.w(TAG, "isAICoreSupported: allowedDeviceModels is null or empty")
     return false
   }
-  val currentModel = android.os.Build.MODEL?.lowercase()
-  if (currentModel == null) {
+  val normalizedCurrentModel = currentModel?.lowercase()
+  if (normalizedCurrentModel == null) {
     Log.w(TAG, "isAICoreSupported: current device model is null")
     return false
   }
-  val supported = allowedDeviceModels.contains(currentModel)
+  val supported = allowedDeviceModels.contains(normalizedCurrentModel)
   if (!supported) {
     Log.w(
       TAG,
-      "isAICoreSupported: device model '$currentModel' is not in the allowed list: $allowedDeviceModels",
+      "isAICoreSupported: device model '$normalizedCurrentModel' is not in the allowed list: $allowedDeviceModels",
     )
   }
   return supported

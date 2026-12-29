@@ -5,13 +5,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.runtime.Composable
 import com.simorgh.R
+import com.simorgh.runtime.runtimeHelper
 import com.simorgh.customtasks.common.CustomTask
 import com.simorgh.customtasks.common.CustomTaskData
 import com.simorgh.data.BuiltInTaskId
 import com.simorgh.data.Category
 import com.simorgh.data.Model
 import com.simorgh.data.Task
-import com.simorgh.ui.llmchat.LlmChatModelHelper
 import com.google.ai.edge.litertlm.Contents
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -46,7 +46,8 @@ class TranslateTask @Inject constructor() : CustomTask {
     systemInstruction: Contents?,
     onDone: (String) -> Unit,
   ) {
-    LlmChatModelHelper.initialize(
+    // runtimeHelper so AICore models are not loaded from a file path.
+    model.runtimeHelper.initialize(
       context = context,
       model = model,
       taskId = task.id,
@@ -54,6 +55,7 @@ class TranslateTask @Inject constructor() : CustomTask {
       supportAudio = false,
       onDone = onDone,
       systemInstruction = systemInstruction ?: Contents.of("You are a professional translator. Translate the given text accurately while maintaining the original meaning and tone."),
+      coroutineScope = coroutineScope,
     )
   }
 
@@ -63,7 +65,7 @@ class TranslateTask @Inject constructor() : CustomTask {
     model: Model,
     onDone: () -> Unit,
   ) {
-    LlmChatModelHelper.cleanUp(model = model, onDone = onDone)
+    model.runtimeHelper.cleanUp(model = model, onDone = onDone)
   }
 
   @Composable

@@ -25,6 +25,10 @@ interface DataStoreRepository {
 
   fun readTheme(): Theme
 
+  fun saveAiChatNamingEnabled(enabled: Boolean)
+
+  fun readAiChatNamingEnabled(): Boolean
+
   fun saveSecret(key: String, value: String)
 
   fun readSecret(key: String): String?
@@ -37,9 +41,19 @@ interface DataStoreRepository {
 
   fun readAccessTokenData(): AccessTokenData?
 
-  fun saveImportedModels(importedModels: List<ImportedModel>)
-
   fun readImportedModels(): List<ImportedModel>
+
+  /**
+   * Atomically transforms the stored imported-model list. The transform runs
+   * inside DataStore's updateData, which serializes writes, so it always
+   * sees the newest list. The old read-modify-write pattern
+   * (readImportedModels + saveImportedModels) raced across threads: deleting
+   * a running imported model finishes on Dispatchers.Default while importing
+   * another model or editing metadata happens on the main thread, and
+   * whichever stale snapshot was written last resurrected the deleted model
+   * or dropped the newly imported one from disk.
+   */
+  fun updateImportedModels(transform: (List<ImportedModel>) -> List<ImportedModel>)
 
   fun isTosAccepted(): Boolean
 
@@ -65,11 +79,22 @@ interface DataStoreRepository {
 
   fun getAllBenchmarkResults(): List<BenchmarkResult>
 
-  fun deleteBenchmarkResult(index: Int)
+  fun deleteBenchmarkResult(result: BenchmarkResult)
 
   fun addSkill(skill: Skill)
 
   fun setSkills(skills: List<Skill>)
+
+  /**
+   * Atomically transforms the stored skill list inside DataStore's
+   * updateData, which serializes writes, so the transform always sees the
+   * newest list. Editing a skill used to read the whole list, map it, and
+   * write it back with setSkills: a delete/toggle/add landing between the
+   * read and the write (all launched on Dispatchers.IO) was silently
+   * reverted on disk -- a deleted skill resurrected with its files already
+   * gone, a fresh toggle flipped back, or a newly added skill dropped.
+   */
+  fun updateSkills(transform: (List<Skill>) -> List<Skill>)
 
   fun setSkillSelected(skill: Skill, selected: Boolean)
 
@@ -112,9 +137,13 @@ class DefaultDataStoreRepository(
   private val skillsDataStore: DataStore<Skills>,
 ) : DataStoreRepository {
   override fun saveTextInputHistory(history: List<String>) {
+    // The history sheet keys its LazyColumn rows by the text itself, so a
+    // duplicated entry (e.g. restored from an older backup) crashes it with
+    // a duplicate-key error. Keep the stored list unique, most recent first.
+    val uniqueHistory = history.distinct()
     runBlocking {
       dataStore.updateData { settings ->
-        settings.toBuilder().clearTextInputHistory().addAllTextInputHistory(history).build()
+        settings.toBuilder().clearTextInputHistory().addAllTextInputHistory(uniqueHistory).build()
       }
     }
   }
@@ -122,7 +151,9 @@ class DefaultDataStoreRepository(
   override fun readTextInputHistory(): List<String> {
     return runBlocking {
       val settings = dataStore.data.first()
-      settings.textInputHistoryList
+      // Heal duplicates already stored by older versions/backups on read;
+      // the next save persists the cleaned list.
+      settings.textInputHistoryList.distinct()
     }
   }
 
@@ -139,6 +170,18 @@ class DefaultDataStoreRepository(
       // Use "auto" as the default theme.
       if (curTheme == Theme.THEME_UNSPECIFIED) Theme.THEME_AUTO else curTheme
     }
+  }
+
+  override fun saveAiChatNamingEnabled(enabled: Boolean) {
+    runBlocking {
+      dataStore.updateData { settings ->
+        settings.toBuilder().setIsAiChatNamingDisabled(!enabled).build()
+      }
+    }
+  }
+
+  override fun readAiChatNamingEnabled(): Boolean {
+    return runBlocking { !dataStore.data.first().isAiChatNamingDisabled }
   }
 
   override fun saveSecret(key: String, value: String) {
@@ -162,9 +205,7 @@ class DefaultDataStoreRepository(
   override fun saveAccessTokenData(accessToken: String, refreshToken: String, expiresAt: Long) {
     runBlocking {
       // Clear the entry in old data store.
-      dataStore.updateData { settings ->
-        settings.toBuilder().setAccessTokenData(AccessTokenData.getDefaultInstance()).build()
-      }
+      dataStore.updateData { settings -> settings.toBuilder().clearAccessTokenData().build() }
 
       userDataDataStore.updateData { userData ->
         userData
@@ -193,14 +234,41 @@ class DefaultDataStoreRepository(
   override fun readAccessTokenData(): AccessTokenData? {
     return runBlocking {
       val userData = userDataDataStore.data.first()
-      userData.accessTokenData
+      // Older versions stored the Hugging Face tokens in Settings
+      // (settings.pb), and only saveAccessTokenData()/clearAccessTokenData()
+      // ever cleared that copy. An upgraded install that never logs in
+      // again therefore kept a live refresh token in settings.pb forever --
+      // and unlike user_data.pb, settings.pb is not excluded from cloud
+      // backup / device transfer, so the plain-text token left the device
+      // with every backup. Migrate it into user_data.pb (preserving the
+      // login) when no newer token is stored there, then always purge the
+      // legacy copy on read.
+      val settings = dataStore.data.first()
+      if (settings.hasAccessTokenData()) {
+        val legacy = settings.accessTokenData
+        val hasLegacyToken = legacy.accessToken.isNotEmpty() || legacy.refreshToken.isNotEmpty()
+        val current = userData.accessTokenData
+        val hasCurrentToken = current.accessToken.isNotEmpty() || current.refreshToken.isNotEmpty()
+        var result = current
+        if (hasLegacyToken && !hasCurrentToken) {
+          userDataDataStore.updateData { data ->
+            data.toBuilder().setAccessTokenData(legacy).build()
+          }
+          result = legacy
+        }
+        dataStore.updateData { data -> data.toBuilder().clearAccessTokenData().build() }
+        result
+      } else {
+        userData.accessTokenData
+      }
     }
   }
 
-  override fun saveImportedModels(importedModels: List<ImportedModel>) {
+  override fun updateImportedModels(transform: (List<ImportedModel>) -> List<ImportedModel>) {
     runBlocking {
       dataStore.updateData { settings ->
-        settings.toBuilder().clearImportedModel().addAllImportedModel(importedModels).build()
+        val updated = transform(settings.importedModelList)
+        settings.toBuilder().clearImportedModel().addAllImportedModel(updated).build()
       }
     }
   }
@@ -303,11 +371,21 @@ class DefaultDataStoreRepository(
     return runBlocking { benchmarkResultsDataStore.data.first().resultList }
   }
 
-  override fun deleteBenchmarkResult(index: Int) {
+  override fun deleteBenchmarkResult(result: BenchmarkResult) {
     runBlocking {
       benchmarkResultsDataStore.updateData { results ->
-        val newResults = results.toBuilder().removeResult(index).build()
-        newResults
+        // Delete by value, not by UI index: a benchmark finishing and
+        // prepending its result between the UI reading an index and this
+        // delete shifted every stored entry, so the index removed a
+        // different result than the one the user chose. Identical duplicate
+        // results are indistinguishable, so removing the first equal entry
+        // is exact; an absent result is a no-op.
+        val index = results.resultList.indexOfFirst { it == result }
+        if (index >= 0) {
+          results.toBuilder().removeResult(index).build()
+        } else {
+          results
+        }
       }
     }
   }
@@ -328,6 +406,15 @@ class DefaultDataStoreRepository(
     runBlocking {
       skillsDataStore.updateData { curSkills ->
         curSkills.toBuilder().clearSkill().addAllSkill(skills).build()
+      }
+    }
+  }
+
+  override fun updateSkills(transform: (List<Skill>) -> List<Skill>) {
+    runBlocking {
+      skillsDataStore.updateData { skills ->
+        val updated = transform(skills.skillList)
+        skills.toBuilder().clearSkill().addAllSkill(updated).build()
       }
     }
   }

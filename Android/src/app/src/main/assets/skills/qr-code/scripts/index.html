@@ -36,14 +36,23 @@ limitations under the License.
         const url = params.url;
         const shape = params.shape || 'square';
 
-        if (!url) throw new Error("URL is required.");
+        // A truthy non-string slipped past the old check: an object or
+        // number was handed to the QR encoder and reported as a successful
+        // QR code of the wrong content, and a blank string encoded spaces.
+        // Reject anything that is not a non-empty string so the model can
+        // retry with the real URL; surrounding whitespace is trimmed so the
+        // scanned code does not carry it.
+        if (typeof url !== 'string' || url.trim() === '') {
+            throw new Error("URL is required and must be a non-empty string.");
+        }
+        const qrText = url.trim();
 
         const container = document.getElementById('qrcode-container');
         container.innerHTML = '';
 
         // 1. Generate QR Code
         const qrcode = new QRCode(container, {
-            text: url,
+            text: qrText,
             width: 512,
             height: 512,
             correctLevel: QRCode.CorrectLevel.H

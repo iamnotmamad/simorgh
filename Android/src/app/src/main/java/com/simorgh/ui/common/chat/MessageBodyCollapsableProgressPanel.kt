@@ -105,7 +105,7 @@ fun MessageBodyCollapsableProgressPanel(message: ChatMessageCollapsableProgressP
       Icon(
         imageVector =
           if (isExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-        contentDescription = if (isExpanded) "Collapse panel" else "Expand panel",
+        contentDescription = progressPanelToggleContentDescription(isExpanded),
       )
     }
 
@@ -119,12 +119,7 @@ fun MessageBodyCollapsableProgressPanel(message: ChatMessageCollapsableProgressP
         modifier =
           Modifier.padding(horizontal = 16.dp)
             .padding(
-              bottom =
-                if (message.logMessages.isEmpty()) {
-                  12.dp
-                } else {
-                  8.dp
-                }
+              bottom = progressPanelContentBottomPaddingDp(message.logMessages.isEmpty()).dp
             ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
@@ -197,4 +192,10 @@ fun MessageBodyCollapsableProgressPanel(message: ChatMessageCollapsableProgressP
   }
 }
 
+internal fun progressPanelToggleContentDescription(isExpanded: Boolean): String {
+  return if (isExpanded) "Collapse panel" else "Expand panel"
+}
 
+internal fun progressPanelContentBottomPaddingDp(hasNoLogMessages: Boolean): Int {
+  return if (hasNoLogMessages) 12 else 8
+}

@@ -220,7 +220,7 @@ fun McpManagerBottomSheet(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier =
-              Modifier.padding(top = 8.dp, bottom = if (searchQuery.isEmpty()) 8.dp else 18.dp)
+              Modifier.padding(top = 8.dp, bottom = if (searchQuery.isBlank()) 8.dp else 18.dp)
                 .height(IntrinsicSize.Min),
           ) {
             TextField(
@@ -272,7 +272,11 @@ fun McpManagerBottomSheet(
             }
           }
 
-          AnimatedVisibility(visible = searchQuery.isEmpty()) {
+          // isBlank, not isEmpty: filtering trims the query, so a
+          // whitespace-only query shows the full list and must not
+          // hide the count/select-all row (no clear button appears
+          // for it either, since that checks the trimmed query).
+          AnimatedVisibility(visible = searchQuery.isBlank()) {
             Row(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,

@@ -22,6 +22,7 @@ class SimorghApplication : Application() {
 
     // Load saved theme.
     ThemeSettings.themeOverride.value = dataStoreRepository.readTheme()
+    ThemeSettings.aiChatNamingEnabled.value = dataStoreRepository.readAiChatNamingEnabled()
 
     FirebaseApp.initializeApp(this)
   }

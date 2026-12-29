@@ -47,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.simorgh.ui.common.openUriSafely
 import com.simorgh.R
 import com.simorgh.data.AllowedSkill
 import kotlinx.coroutines.launch
@@ -69,6 +70,18 @@ fun AddSkillFromFeatureListBottomSheet(
   val scope = rememberCoroutineScope()
   val uiState by skillManagerViewModel.uiState.collectAsState()
   val addedSkillNames = remember(uiState.skills) { uiState.skills.map { it.skill.name }.toSet() }
+
+  // Set when this sheet instance is dismissed (by the user or by a finished
+  // add). Validation runs in the ViewModel and outlives the sheet, so a
+  // success landing after dismissal is stale: it must not call onDismiss
+  // again, which would close a sheet the user has since reopened.
+  var sheetDismissed by remember { mutableStateOf(false) }
+  val dismissSheet: () -> Unit = {
+    if (!sheetDismissed) {
+      sheetDismissed = true
+      onDismiss()
+    }
+  }
 
   // Filter the featured skills based on the search query.
   val filteredSkills =
@@ -99,8 +112,10 @@ fun AddSkillFromFeatureListBottomSheet(
         url = url,
         onSuccess = {
           validatingSkills = validatingSkills - url
-          onDismiss()
-          onSkillAdded()
+          if (!sheetDismissed) {
+            dismissSheet()
+            onSkillAdded()
+          }
         },
         onValidationError = { error ->
           validatingSkills = validatingSkills - url
@@ -116,7 +131,7 @@ fun AddSkillFromFeatureListBottomSheet(
   }
 
   ModalBottomSheet(
-    onDismissRequest = onDismiss,
+    onDismissRequest = dismissSheet,
     sheetState = sheetState,
     containerColor = MaterialTheme.colorScheme.surfaceContainer,
   ) {
@@ -142,7 +157,7 @@ fun AddSkillFromFeatureListBottomSheet(
           onClick = {
             scope.launch {
               sheetState.hide()
-              onDismiss()
+              dismissSheet()
             }
           },
         ) {
@@ -236,8 +251,10 @@ fun AddSkillFromFeatureListBottomSheet(
             url = url,
             onSuccess = {
               validatingSkills = validatingSkills - url
-              onDismiss()
-              onSkillAdded()
+              if (!sheetDismissed) {
+                dismissSheet()
+                onSkillAdded()
+              }
             },
             onValidationError = { error ->
               validatingSkills = validatingSkills - url
@@ -291,7 +308,8 @@ private fun FeaturedSkillItem(
                   color = MaterialTheme.colorScheme.primary,
                   textDecoration = TextDecoration.Underline,
                 ),
-              modifier = Modifier.clickable { skill.attributionUrl?.let { uriHandler.openUri(it) } },
+              modifier =
+                Modifier.clickable { skill.attributionUrl?.let { uriHandler.openUriSafely(it) } },
             )
             Icon(
               Icons.AutoMirrored.Outlined.OpenInNew,

@@ -41,7 +41,7 @@ import com.simorgh.ui.common.tos.TosViewModel
 private val SimorghOrange = Color(0xFFFF6D00)
 
 
-private fun getLocalizedTag(tag: String, isRtl: Boolean): String {
+internal fun getLocalizedTag(tag: String, isRtl: Boolean): String {
     if (!isRtl) {
         return tag.replace("_", " ")
             .split(" ")
@@ -60,7 +60,6 @@ private fun getLocalizedTag(tag: String, isRtl: Boolean): String {
     }
 }
 
-@Composable
 fun getTagPastelColor(tag: String): Color {
     val t = tag.lowercase()
     return when {
@@ -76,7 +75,7 @@ fun getTagPastelColor(tag: String): Color {
     }
 }
 
-private fun getLocalizedSortOrder(order: String, isRtl: Boolean): String {
+internal fun getLocalizedSortOrder(order: String, isRtl: Boolean): String {
     if (!isRtl) return order
     return when (order) {
         "Default" -> "پیش‌فرض"
@@ -119,8 +118,12 @@ fun GlobalModelManager(
 
   val displayModels = remember(allModels, downloadedModels, searchQuery, currentTab, sortOrder, selectedTags, uiState.modelImportingUpdateTrigger) {
       val baseList = if (currentTab == 0) downloadedModels else allModels
+      // Trim like every other search in the app (skills, MCP, featured skills,
+      // chat history, logs): a pasted " gemma " or a stray leading space
+      // matched nothing here and showed the empty state for existing models.
+      val trimmedQuery = searchQuery.trim()
       baseList.filter { model ->
-          val matchesQuery = model.displayName.contains(searchQuery, ignoreCase = true) || model.name.contains(searchQuery, ignoreCase = true)
+          val matchesQuery = model.displayName.contains(trimmedQuery, ignoreCase = true) || model.name.contains(trimmedQuery, ignoreCase = true)
           val matchesTags = selectedTags.isEmpty() || model.tags.any { it in selectedTags }
           val isImported = model.imported
           val matchesTab = if (currentTab == 1) !isImported else true
@@ -279,7 +282,7 @@ fun GlobalModelManager(
               verticalArrangement = Arrangement.spacedBy(16.dp),
               contentPadding = PaddingValues(top = 16.dp, bottom = innerPadding.calculateBottomPadding() + 80.dp)
             ) {
-              items(displayModels, key = { it.name }) { model ->
+              items(displayModels, key = { "${it.imported}:${it.name}" }) { model ->
                 val task = uiState.tasks.find { t -> t.models.any { m -> m.name == model.name } }
                 ModelItem(
                   model = model,
@@ -355,10 +358,29 @@ fun GlobalModelManager(
                 confirmButton = {
                     Button(
                         onClick = {
-                            if (url.isNotEmpty()) {
-                                importUri = Uri.parse(url)
+                            // Validate like the local-file picker does: any
+                            // non-empty text used to be accepted, so a typo
+                            // without a scheme (or a repo page URL) opened
+                            // the import dialog for a nameless/non-model
+                            // file and only failed much later, if at all.
+                            val parsed = Uri.parse(url.trim())
+                            val fileName = parsed.lastPathSegment ?: ""
+                            val isModelUrl =
+                                (parsed.scheme == "http" || parsed.scheme == "https") &&
+                                    !parsed.host.isNullOrEmpty() &&
+                                    (fileName.lowercase().endsWith(".litertlm") ||
+                                        fileName.lowercase().endsWith(".task"))
+                            if (isModelUrl) {
+                                importUri = parsed
                                 showImportDialog = true
                                 showHuggingFaceUrlDialog = false
+                            } else {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (isRtl) "لطفاً یک لینک مستقیم http(s) به فایل .litertlm یا .task وارد کنید"
+                                    else "Please enter a direct http(s) link to a .litertlm or .task file",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = SimorghOrange),
@@ -564,7 +586,15 @@ private fun FlowRow(horizontalArrangement: Arrangement.Horizontal, verticalArran
 private fun getFileNameFromUri(context: Context, uri: Uri): String? {
     var result: String? = null
     if (uri.scheme == "content") {
-        val cursor = context.contentResolver.query(uri, null, null, null, null)
+        // query() can throw when the grant was revoked or the provider died;
+        // fall through to the path-based name instead of crashing (the caller
+        // has no try/catch).
+        val cursor =
+            try {
+                context.contentResolver.query(uri, null, null, null, null)
+            } catch (e: Exception) {
+                null
+            }
         try {
             if (cursor != null && cursor.moveToFirst()) {
                 val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)

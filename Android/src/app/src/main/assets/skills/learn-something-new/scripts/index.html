@@ -71,8 +71,21 @@
             }
           }
 
-          const topic = params.topic || "Unknown Topic";
-          const description = params.description || "";
+          // A missing/blank topic used to draw a card titled "Unknown
+          // Topic" and a missing description an empty card, both reported
+          // as success; a non-string topic/description crashed wrapText
+          // with an opaque split error. Reject anything that is not a
+          // non-empty string so the model can retry with the real title
+          // and summary (the truncated-stream repair above still supplies
+          // its fallback strings).
+          if (typeof params.topic !== "string" || params.topic.trim() === "") {
+            throw new Error("Parameter 'topic' is required and must be a non-empty string.");
+          }
+          if (typeof params.description !== "string" || params.description.trim() === "") {
+            throw new Error("Parameter 'description' is required and must be a non-empty string.");
+          }
+          const topic = params.topic.trim();
+          const description = params.description.trim();
 
           const canvas = document.getElementById("card-canvas");
           const ctx = canvas.getContext("2d");
@@ -223,9 +236,14 @@
           ctx.fillStyle = "#2D3436";
           ctx.font = 'bold 36px "Google Sans", sans-serif';
           ctx.fillText("Simorgh", 200, footerY);
-          ctx.fillStyle = "#B2BEC3";
-          ctx.font = '28px "Google Sans", sans-serif';
-          ctx.fillText("Scan to download the app", 200, footerY + 40);
+          // The QR library is loaded from a CDN, so offline (the app's main
+          // mode) qrCanvas stays null and no QR is drawn. Only invite a scan
+          // when there is actually a code on the card to scan.
+          if (qrCanvas) {
+            ctx.fillStyle = "#B2BEC3";
+            ctx.font = '28px "Google Sans", sans-serif';
+            ctx.fillText("Scan to download the app", 200, footerY + 40);
+          }
 
           const finalBase64 = canvas.toDataURL("image/jpeg", 0.9);
           console.log(

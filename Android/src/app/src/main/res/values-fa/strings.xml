@@ -216,6 +216,7 @@
   <string name="snackbar_save_to_album_success">در آلبوم عکس ذخیره شد</string>
   <string name="snackbar_save_to_album_failed">ذخیره در آلبوم عکس ناموفق بود</string>
   <string name="snackbar_copy_to_clipboard_success">در کلیپ‌بورد کپی شد</string>
+  <string name="snackbar_copy_to_clipboard_failed">کپی در کلیپ‌بورد ناموفق بود</string>
 
   <plurals name="parameter">
     <item quantity="one">پارامتر</item>

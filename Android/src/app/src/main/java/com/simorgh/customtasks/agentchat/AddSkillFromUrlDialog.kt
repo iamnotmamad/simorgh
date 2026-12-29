@@ -163,8 +163,16 @@ fun AddSkillFromUrlDialog(
             }
             Spacer(modifier = Modifier.width(4.dp))
             Button(
+              // Mirror the MCP add dialog: with a blank URL the button stayed
+              // enabled and tapping Add opened the unapproved-host disclaimer
+              // for an empty address, then validation failed after the user
+              // confirmed a security warning about nothing.
+              enabled = textFieldValue.text.trim().isNotEmpty(),
               onClick = {
-                val url = textFieldValue.text
+                // Pasted URLs often carry surrounding whitespace/newlines;
+                // without trimming, the approved-host check missed and the
+                // fetch then failed on a malformed URL.
+                val url = textFieldValue.text.trim()
                 if (isHostApproved(url)) {
                   validateAndAddSkill(url)
                 } else {
@@ -185,7 +193,7 @@ fun AddSkillFromUrlDialog(
       onDismiss = { showDisclaimerDialog = false },
       onConfirm = {
         showDisclaimerDialog = false
-        validateAndAddSkill(textFieldValue.text)
+        validateAndAddSkill(textFieldValue.text.trim())
       },
     )
   }
@@ -194,6 +202,9 @@ fun AddSkillFromUrlDialog(
 fun isHostApproved(url: String): Boolean {
   return try {
     val uri = URI(url).normalize()
+    // Only https counts as approved: an http URL on an approved host would skip the
+    // disclaimer while fetching executable skill code over a plaintext connection.
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
     val parsedHost = uri.host?.lowercase() ?: return false
 
     // Check if the parsed host matches any host in our allowlist

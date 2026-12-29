@@ -81,7 +81,11 @@ cd Android/src
 ./gradlew assemblePublicRelease
 ```
 
-There are no unit-test sources; a successful build is the verification step.
+JVM unit tests live under `Android/src/app/src/test/java/com/simorgh/`. Run them, together with a debug build, from `Android/src`:
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
 
 ### Release signing
 

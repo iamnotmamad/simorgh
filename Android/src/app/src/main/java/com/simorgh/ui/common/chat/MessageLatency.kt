@@ -14,13 +14,17 @@ import com.simorgh.ui.common.humanReadableDuration
 /** Composable function to display the latency of a chat message, if available. */
 @Composable
 fun LatencyText(message: ChatMessage) {
-  if (message.latencyMs >= 0) {
+  latencyLabel(message.latencyMs)?.let {
     Text(
-      message.latencyMs.humanReadableDuration(),
+      it,
       modifier = Modifier.alpha(0.5f).testTag("latency_label"),
       style = MaterialTheme.typography.labelSmall,
     )
   }
+}
+
+internal fun latencyLabel(latencyMs: Float): String? {
+  return if (latencyMs >= 0) latencyMs.humanReadableDuration() else null
 }
 
 // @Preview(showBackground = true)

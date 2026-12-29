@@ -135,7 +135,7 @@ fun ModelPicker(
           verticalArrangement = Arrangement.spacedBy(12.dp),
           contentPadding = PaddingValues(bottom = 16.dp, start = 16.dp, end = 16.dp)
         ) {
-          items(modelsToShow, key = { it.name }) { model ->
+          items(modelsToShow, key = { "${it.imported}:${it.name}" }) { model ->
             ModelItem(
               model = model,
               task = task,

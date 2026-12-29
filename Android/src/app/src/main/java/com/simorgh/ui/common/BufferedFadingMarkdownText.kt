@@ -41,6 +41,7 @@ fun BufferedFadingMarkdownText(text: String, inProgress: Boolean, modifier: Modi
   var text2 by remember { mutableStateOf("") }
   val alpha2 = remember { Animatable(0f) }
   val currentText by rememberUpdatedState(text)
+  val currentInProgress by rememberUpdatedState(inProgress)
   var showOverlay by remember { mutableStateOf(true) }
 
   LaunchedEffect(Unit) {
@@ -48,6 +49,20 @@ fun BufferedFadingMarkdownText(text: String, inProgress: Boolean, modifier: Modi
       .conflate()
       .collect { newText ->
         if (newText == text1) return@collect
+
+        // Outside a generation there is nothing to fade from: this slot is
+        // reused by position, so a history load (or a final chunk landing
+        // after inProgress flipped off and the overlay was hidden) handed
+        // it a different message while showOverlay was false. The fade
+        // below then animated the base layer's alpha to 0 with the new
+        // text on the hidden overlay, so the old message faded out to
+        // blank and the new one popped in. Swap directly instead.
+        if (!currentInProgress) {
+          text1 = newText
+          text2 = ""
+          alpha2.snapTo(0f)
+          return@collect
+        }
 
         // Set the new text onto the hidden overlay layer
         text2 = newText
@@ -71,10 +86,18 @@ fun BufferedFadingMarkdownText(text: String, inProgress: Boolean, modifier: Modi
       }
   }
 
-  val previousInProgress = rememberUpdatedState(inProgress)
+  // Track the previous value ourselves: rememberUpdatedState already holds
+  // the new value by the time this effect runs, so the old check
+  // (previous && !inProgress) could never be true and the overlay layer
+  // stayed composed (double-rendering the text) forever.
+  var wasInProgress by remember { mutableStateOf(inProgress) }
   LaunchedEffect(inProgress) {
-    // Trigger only when inProgress changes from true to false.
-    if (previousInProgress.value && !inProgress) {
+    if (inProgress) {
+      wasInProgress = true
+      // A new generation reusing this composable needs the overlay back.
+      showOverlay = true
+    } else if (wasInProgress) {
+      wasInProgress = false
       delay(FADE_INTERVAL_MS.toLong() * 2)
       showOverlay = false
     }

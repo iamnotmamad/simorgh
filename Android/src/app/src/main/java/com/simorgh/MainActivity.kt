@@ -41,6 +41,8 @@ import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.firebase.analytics.FirebaseAnalytics
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -48,6 +50,15 @@ class MainActivity : AppCompatActivity() {
 
   private val modelManagerViewModel: ModelManagerViewModel by viewModels()
   private var splashScreenAboutToExit: Boolean = false
+
+  // Deeplinks arriving via onNewIntent (notification/FCM tap while the app is
+  // already running) must reach the nav graph. Reading activity.intent during
+  // composition never re-ran on its own, so the tap was ignored until some
+  // unrelated state change recomposed the graph -- and with the default
+  // launchMode, CLEAR_TOP intents destroyed and recreated this activity,
+  // losing the current screen and view-model state instead.
+  private val _pendingDeeplink = MutableStateFlow<android.net.Uri?>(null)
+  val pendingDeeplink: StateFlow<android.net.Uri?> = _pendingDeeplink
   private var contentSet: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,15 +75,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // Convert FCM Console data extras to intent data for GalleryNavGraph to pick up
-    intent.getStringExtra("deeplink")?.let { link ->
-      Log.d(TAG, "onCreate: Found deeplink extra: $link")
-      if (link.startsWith("http://") || link.startsWith("https://")) {
-        val browserIntent = Intent(Intent.ACTION_VIEW, link.toUri())
-        startActivity(browserIntent)
-      } else {
-        intent.data = link.toUri()
-      }
-    }
+    handleDeeplinkExtra(intent)
 
     fun setContent() {
       if (contentSet) {
@@ -82,7 +85,14 @@ class MainActivity : AppCompatActivity() {
       setContent {
         SimorghTheme {
           Surface(modifier = Modifier.fillMaxSize()) {
-            SimorghApp(modelManagerViewModel = modelManagerViewModel)
+            SimorghApp(
+              modelManagerViewModel = modelManagerViewModel,
+              pendingDeeplink = pendingDeeplink,
+              onDeeplinkConsumed = {
+                _pendingDeeplink.value = null
+                intent.data = null
+              },
+            )
 
             // Fade out a "mask" that has the same color as the background of the splash screen
             // to reveal the actual app content.
@@ -181,14 +191,36 @@ class MainActivity : AppCompatActivity() {
       }
     }
 
-    intent.getStringExtra("deeplink")?.let { link ->
-      Log.d(TAG, "onNewIntent: Found deeplink extra: $link")
-      if (link.startsWith("http://") || link.startsWith("https://")) {
-        val browserIntent = Intent(Intent.ACTION_VIEW, link.toUri())
-        startActivity(browserIntent)
-      } else {
-        intent.data = link.toUri()
+    handleDeeplinkExtra(intent)
+  }
+
+  /**
+   * Handles the "deeplink" extra sent via FCM. http(s) links go to the browser,
+   * simorgh:// links become intent data for the nav graph, and anything else is
+   * ignored instead of being injected into intent.data with an arbitrary scheme.
+   * A device with no browser must not crash the app when a push is tapped.
+   */
+  private fun handleDeeplinkExtra(intent: Intent) {
+    // VIEW deeplink (simorgh://...) arriving as intent data, first launch or
+    // onNewIntent alike.
+    intent.data?.takeIf { it.scheme?.lowercase() == "simorgh" }?.let {
+      _pendingDeeplink.value = it
+    }
+    // Trim like every other pasted/model-supplied URL in the app: a push
+    // payload value copied with a surrounding space or newline failed the
+    // startsWith checks below and the tap silently went nowhere.
+    val link = intent.getStringExtra("deeplink")?.trim()?.takeIf { it.isNotEmpty() } ?: return
+    Log.d(TAG, "Found deeplink extra: $link")
+    when {
+      link.startsWith("http://") || link.startsWith("https://") -> {
+        try {
+          startActivity(Intent(Intent.ACTION_VIEW, link.toUri()))
+        } catch (e: android.content.ActivityNotFoundException) {
+          Log.e(TAG, "No browser available to open deeplink", e)
+        }
       }
+      link.startsWith("simorgh://") -> _pendingDeeplink.value = link.toUri()
+      else -> Log.w(TAG, "Ignoring deeplink with unsupported scheme: $link")
     }
   }
 

@@ -55,11 +55,12 @@ fun MessageBodyLoading(message: ChatMessageLoading? = null) {
       verticalAlignment = Alignment.CenterVertically,
     ) {
       RotationalLoader(size = 24.dp)
+      val progressLabel = loadingProgressLabel(message)
 
-      if (message?.extraProgressLabel?.isNotEmpty() == true) {
+      if (progressLabel != null) {
         Spacer(modifier = Modifier.width(8.dp))
         AnimatedContent(
-          message.extraProgressLabel,
+          progressLabel,
           transitionSpec = { fadeIn() togetherWith fadeOut() },
         ) { label ->
           Row(
@@ -84,6 +85,10 @@ fun MessageBodyLoading(message: ChatMessageLoading? = null) {
       }
     }
   }
+}
+
+internal fun loadingProgressLabel(message: ChatMessageLoading?): String? {
+  return message?.extraProgressLabel?.takeIf { it.isNotEmpty() }
 }
 
 

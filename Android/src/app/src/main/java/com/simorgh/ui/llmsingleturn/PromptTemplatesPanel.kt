@@ -107,19 +107,27 @@ fun PromptTemplatesPanel(
   val modelManagerUiState by modelManagerViewModel.uiState.collectAsState()
   val selectedPromptTemplateType = uiState.selectedPromptTemplateType
   val inProgress = uiState.inProgress
-  var selectedTabIndex by remember { mutableIntStateOf(0) }
+  // Derive the highlighted tab from the ViewModel, which survives rotation:
+  // a local remember{0} reset on recreation while the template content kept
+  // the previously selected template, so the tab row highlighted the wrong tab.
+  val selectedTabIndex = promptTemplateTypes.indexOf(selectedPromptTemplateType).coerceAtLeast(0)
   var curTextInputContent by remember { mutableStateOf("") }
   val inputEditorValues: SnapshotStateMap<String, Any> = remember {
     mutableStateMapOf(FULL_PROMPT_SWITCH_KEY to false)
   }
   val context = LocalContext.current
-  val fullPrompt by remember {
+  // Key the derived prompt on the model's English-only flag: remember{} with
+  // no key captured the first model, so switching models in Prompt Lab kept
+  // generating (and sending/copying) the instruction in the previous model's
+  // language while the warning banner already showed the new model.
+  val modelEnglishOnly = model.isEnglishOnly()
+  val fullPrompt by remember(modelEnglishOnly) {
     derivedStateOf {
       uiState.selectedPromptTemplateType.genFullPrompt(
         curTextInputContent,
         inputEditorValues,
         context,
-        model.isEnglishOnly(),
+        modelEnglishOnly,
       )
     }
   }
@@ -140,6 +148,10 @@ fun PromptTemplatesPanel(
 
   var showExamplePromptBottomSheet by remember { mutableStateOf(false) }
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  // Bumped on open, dismiss and each selection so a delayed hide from a
+  // superseded selection (or a sheet dismissed and reopened meanwhile)
+  // cannot close the current sheet.
+  var sheetGeneration by remember { mutableIntStateOf(0) }
   val bubbleBorderRadius = dimensionResource(R.dimen.chat_bubble_corner_radius)
 
   Column(modifier = modifier) {
@@ -158,7 +170,6 @@ fun PromptTemplatesPanel(
             // Reset full prompt switch.
             inputEditorValues[FULL_PROMPT_SWITCH_KEY] = false
 
-            selectedTabIndex = index
             viewModel.selectPromptTemplate(
               model = model,
               promptTemplateType = promptTemplateTypes[index],
@@ -346,7 +357,10 @@ fun PromptTemplatesPanel(
           // Add example prompt button.
           OutlinedIconButton(
             enabled = !inProgress,
-            onClick = { showExamplePromptBottomSheet = true },
+            onClick = {
+              sheetGeneration++
+              showExamplePromptBottomSheet = true
+            },
             colors =
               IconButtonDefaults.iconButtonColors(
                 containerColor = MaterialTheme.customColors.agentBubbleBgColor,
@@ -415,7 +429,10 @@ fun PromptTemplatesPanel(
 
   if (showExamplePromptBottomSheet) {
     ModalBottomSheet(
-      onDismissRequest = { showExamplePromptBottomSheet = false },
+      onDismissRequest = {
+        sheetGeneration++
+        showExamplePromptBottomSheet = false
+      },
       sheetState = sheetState,
       modifier = Modifier.wrapContentHeight(),
     ) {
@@ -438,10 +455,13 @@ fun PromptTemplatesPanel(
               Modifier.fillMaxWidth()
                 .clickable {
                   curTextInputContent = prompt
+                  val generation = ++sheetGeneration
                   scope.launch {
                     // Give it sometime to show the click effect.
                     delay(200)
-                    showExamplePromptBottomSheet = false
+                    if (generation == sheetGeneration) {
+                      showExamplePromptBottomSheet = false
+                    }
                   }
                 }
                 .padding(horizontal = 16.dp, vertical = 8.dp)

@@ -14,10 +14,12 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import dagger.hilt.android.EntryPointAccessors
 import java.lang.Exception
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 @JsonClass(generateAdapter = true)
 data class SendEmailParams(
@@ -95,15 +97,21 @@ object IntentHandler {
           val moshi = Moshi.Builder().build()
           val jsonAdapter = moshi.adapter(SendEmailParams::class.java)
           val params = jsonAdapter.fromJson(parameters)
-          if (params != null) {
+          val email = params?.extra_email?.let { normalizeEmailRecipient(it) }
+          if (params != null && email != null) {
+            // ACTION_SENDTO + a mailto: URI restricts the chooser to mail apps. The old
+            // ACTION_SEND code set data and then type, and Intent.setType() clears the data,
+            // so every share target was offered instead of just mail apps.
             val intent =
-              Intent(Intent.ACTION_SEND).apply {
-                data = "mailto:".toUri()
-                type = "text/plain"
-                putExtra(Intent.EXTRA_EMAIL, arrayOf(params.extra_email))
-                putExtra(Intent.EXTRA_SUBJECT, params.extra_subject)
-                putExtra(Intent.EXTRA_TEXT, params.extra_text)
-              }
+              Intent(
+                  Intent.ACTION_SENDTO,
+                  android.net.Uri.fromParts("mailto", email, null),
+                )
+                .apply {
+                  putExtra(Intent.EXTRA_EMAIL, arrayOf(email))
+                  putExtra(Intent.EXTRA_SUBJECT, params.extra_subject)
+                  putExtra(Intent.EXTRA_TEXT, params.extra_text)
+                }
             context.startActivity(intent)
             "succeeded"
           } else {
@@ -120,8 +128,11 @@ object IntentHandler {
           val moshi = Moshi.Builder().build()
           val jsonAdapter = moshi.adapter(SendSmsParams::class.java)
           val params = jsonAdapter.fromJson(parameters)
-          if (params != null) {
-            val uri = "smsto:${params.phone_number}".toUri()
+          val phoneNumber = params?.phone_number?.let { normalizePhoneRecipient(it) }
+          if (params != null && phoneNumber != null) {
+            // fromParts encodes the number; interpolating it raw let characters such as
+            // '#', '?' or spaces in model output truncate or corrupt the recipient.
+            val uri = android.net.Uri.fromParts("smsto", phoneNumber, null)
             val intent = Intent(Intent.ACTION_SENDTO, uri)
             intent.putExtra("sms_body", params.sms_body)
             context.startActivity(intent)
@@ -140,10 +151,12 @@ object IntentHandler {
           val moshi = Moshi.Builder().build()
           val jsonAdapter = moshi.adapter(CreateCalendarEventParams::class.java)
           val params = jsonAdapter.fromJson(parameters)
-          if (params != null) {
-            val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault())
-            val beginTimeMillis = format.parse(params.begin_time)?.time ?: 0L
-            val endTimeMillis = format.parse(params.end_time)?.time ?: 0L
+          val beginTimeMillis =
+            params?.let { parseStrictDate(it.begin_time, "yyyy-MM-dd'T'HH:mm:ss")?.time }
+          val endTimeMillis =
+            params?.let { parseStrictDate(it.end_time, "yyyy-MM-dd'T'HH:mm:ss")?.time }
+          if (params != null && beginTimeMillis != null && endTimeMillis != null &&
+              endTimeMillis > beginTimeMillis) {
             val intent =
               Intent(Intent.ACTION_INSERT).apply {
                 data = Events.CONTENT_URI
@@ -176,10 +189,59 @@ object IntentHandler {
         currentDateAndTime
       }
       IntentAction.SCHEDULE_NOTIFICATION -> {
-        scheduleNotification(context, parameters)
+        scheduleNotification(context, parameters, requestPermission)
       }
       null -> "failed"
     }
+  }
+
+
+  /**
+   * Returns the trimmed recipient if it is a plausible single email address, else null.
+   *
+   * Only blank was rejected before, so a hallucinated recipient with no "@" (a person's
+   * name, "the manager") or with internal spaces opened the mail app addressed to
+   * nobody while the tool reported "succeeded" and the model told the user the email
+   * was on its way. Rejecting it here returns "failed", which the model can retry on.
+   * The check stays permissive about the character set (internationalized addresses
+   * pass); it only requires one "@", non-empty local/domain parts, no whitespace or
+   * angle brackets, and a dotted domain with non-empty labels.
+   */
+  private fun normalizeEmailRecipient(raw: String): String? {
+    val email = raw.trim()
+    if (email.isEmpty() || email.any { it.isWhitespace() || it == '<' || it == '>' }) {
+      return null
+    }
+    val parts = email.split("@")
+    if (parts.size != 2 || parts[0].isEmpty() || parts[1].isEmpty()) return null
+    val domainLabels = parts[1].split(".")
+    if (domainLabels.size < 2 || domainLabels.any { it.isEmpty() }) return null
+    return email
+  }
+
+  /**
+   * Returns the recipient as ASCII digits (with an optional leading "+"), else null.
+   *
+   * The model copies the number the way the user wrote it, which for a Persian user is
+   * routinely Persian digits ("۰۹۱۲...") plus grouping spaces/dashes. Those were put
+   * into the smsto: URI as-is: the SMS app opened with an unusable recipient while the
+   * tool reported "succeeded". Convert Persian/Arabic digits, drop grouping
+   * punctuation, and reject anything that is not 3-15 digits (short codes to E.164),
+   * so a name or other hallucinated text fails here instead of in the SMS app.
+   */
+  private fun normalizePhoneRecipient(raw: String): String? {
+    val ascii =
+      raw.trim().map { ch ->
+        when (ch) {
+          in '۰'..'۹' -> '0' + (ch - '۰')
+          in '٠'..'٩' -> '0' + (ch - '٠')
+          else -> ch
+        }
+      }
+    val compact = ascii.filter { it !in listOf(' ', '-', '(', ')', '.') }.joinToString("")
+    val digits = compact.removePrefix("+")
+    if (digits.length !in 3..15 || !digits.all { it.isDigit() }) return null
+    return compact
   }
 
   suspend fun readCalendarEvents(
@@ -203,8 +265,7 @@ object IntentHandler {
       val jsonAdapter = moshi.adapter(ReadCalendarEventsParams::class.java)
       val params = jsonAdapter.fromJson(parameters)
       if (params != null) {
-        val format = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        val dateObj = format.parse(params.date)
+        val dateObj = parseStrictDate(params.date, "yyyy-MM-dd")
         if (dateObj != null) {
           val cal =
             Calendar.getInstance().apply {
@@ -223,7 +284,13 @@ object IntentHandler {
           val endOfDayMillis = cal.timeInMillis
 
           val projection =
-            arrayOf(Instances.TITLE, Instances.DESCRIPTION, Instances.BEGIN, Instances.END)
+            arrayOf(
+              Instances.TITLE,
+              Instances.DESCRIPTION,
+              Instances.BEGIN,
+              Instances.END,
+              Instances.ALL_DAY,
+            )
 
           val builder = Instances.CONTENT_URI.buildUpon()
           android.content.ContentUris.appendId(builder, startOfDayMillis)
@@ -238,24 +305,46 @@ object IntentHandler {
               "${Instances.BEGIN} ASC",
             )
 
+          // ContentResolver.query can return a null cursor (e.g. the calendar
+          // provider is unavailable). Falling through with an empty list
+          // reported "no events that day" as a successful read, so the model
+          // told the user their day was free when nothing was actually read.
+          if (cursor == null) {
+            Log.e(TAG, "Calendar provider returned a null cursor")
+            return "failed: calendar provider unavailable"
+          }
+
           val eventsList = mutableListOf<CalendarEventDto>()
-          cursor?.use { c ->
+          cursor.use { c ->
             val titleIdx = c.getColumnIndex(Instances.TITLE)
             val descIdx = c.getColumnIndex(Instances.DESCRIPTION)
             val startIdx = c.getColumnIndex(Instances.BEGIN)
             val endIdx = c.getColumnIndex(Instances.END)
-            val timeFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault())
+            val allDayIdx = c.getColumnIndex(Instances.ALL_DAY)
+            // Machine-readable output for the model: keep ASCII digits regardless of the
+            // device locale (e.g. fa would otherwise emit Persian digits).
+            val timeFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+            // All-day events are stored as UTC midnights. Formatting them in
+            // the local timezone shifted them (03:30 in Tehran, the previous
+            // evening west of UTC), so the model reported the wrong time --
+            // or the wrong day -- for every all-day event.
+            val utcTimeFormat =
+              SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+              }
             while (c.moveToNext()) {
               val title = if (titleIdx >= 0) c.getString(titleIdx) ?: "" else ""
               val desc = if (descIdx >= 0) c.getString(descIdx) ?: "" else ""
               val start = if (startIdx >= 0) c.getLong(startIdx) else 0L
               val end = if (endIdx >= 0) c.getLong(endIdx) else 0L
+              val format =
+                if (allDayIdx >= 0 && c.getInt(allDayIdx) != 0) utcTimeFormat else timeFormat
               eventsList.add(
                 CalendarEventDto(
                   title = title,
                   description = desc,
-                  begin_time = if (start > 0) timeFormat.format(Date(start)) else "",
-                  end_time = if (end > 0) timeFormat.format(Date(end)) else "",
+                  begin_time = if (start > 0) format.format(Date(start)) else "",
+                  end_time = if (end > 0) format.format(Date(end)) else "",
                 )
               )
             }
@@ -276,49 +365,124 @@ object IntentHandler {
     }
   }
 
-  fun scheduleNotification(context: Context, parameters: String): String {
+  /**
+   * Parses [value] strictly against [pattern], returning null on any mismatch.
+   *
+   * SimpleDateFormat is lenient by default: "2026-02-31" silently rolls over to March 3 and
+   * trailing garbage after a valid prefix is ignored, so a hallucinated date from the model
+   * created/read an event on the wrong day while reporting success. Locale.US also pins ASCII
+   * digits for the ISO-style input the model produces.
+   */
+  internal fun parseStrictDate(value: String, pattern: String): Date? {
+    val format = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+    val position = ParsePosition(0)
+    val parsed = format.parse(value, position) ?: return null
+    return if (position.index == value.length) parsed else null
+  }
+
+  suspend fun scheduleNotification(
+    context: Context,
+    parameters: String,
+    requestPermission: suspend (String) -> Boolean,
+  ): String {
     try {
+      // On Android 13+ a reminder scheduled without POST_NOTIFICATIONS
+      // "succeeds" and the alarm fires, but NotificationManager.notify is a
+      // silent no-op and the one-shot is then deleted -- the user is told
+      // the reminder is set and it never appears. Ask through the same
+      // permission flow read_calendar_events uses, and fail (so the model
+      // can tell the user) instead of scheduling into the void.
+      if (
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+          checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+      ) {
+        val granted = requestPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+        if (!granted) {
+          Log.e(TAG, "POST_NOTIFICATIONS permission denied by user")
+          return "failed: POST_NOTIFICATIONS permission denied by user"
+        }
+      }
       val moshi = Moshi.Builder().build()
       val jsonAdapter = moshi.adapter(ScheduleNotificationParams::class.java)
       val params = jsonAdapter.fromJson(parameters)
       if (params != null) {
+        // A blank title/message schedules "successfully" and later fires an
+        // empty notification (the receiver fallbacks only cover missing
+        // extras, not blank ones), with no error for the model to retry on.
+        // Reject it like the invalid deeplink below, and store the trimmed
+        // text so padded values do not show with leading/trailing spaces.
+        val title = params.title.trim()
+        val message = params.message.trim()
+        if (title.isEmpty() || message.isEmpty()) {
+          Log.e(TAG, "Invalid schedule_notification blank title/message")
+          return "failed"
+        }
         val notificationProtoBuilder =
           ScheduledNotification.newBuilder()
             .setId(java.util.UUID.randomUUID().toString())
-            .setTitle(params.title)
-            .setMessage(params.message)
+            .setTitle(title)
+            .setMessage(message)
             .setHour(params.hour)
             .setMinute(params.minute)
             .setChannelId("agent_skill_tasks_channel")
             .setChannelName("Agent Skill Task")
-        if (params.deeplink != null) {
-          notificationProtoBuilder.setDeeplink(params.deeplink)
-        } else if (params.task_id != null && params.model_name != null) {
+        // The tap intent is scoped to this package and the manifest only
+        // registers the simorgh scheme, so a model-supplied deeplink with any
+        // other scheme schedules "successfully" but tapping the notification
+        // goes nowhere. Reject it so the model can retry with a real
+        // simorgh:// link. A host-less link ("simorgh://?query=...",
+        // "simorgh:///llm_agent_chat", "simorgh://#frag") passes the length
+        // check but the nav graph keys routing off the host, so the tap
+        // still goes nowhere. A blank deeplink is different: like blank
+        // task_id/model_name below, the model emits "" for an omitted
+        // optional field, so count it as absent and build the fallback
+        // link instead of failing the whole reminder. Surrounding
+        // whitespace is trimmed for the same reason.
+        val deeplink = params.deeplink?.trim()?.takeIf { it.isNotEmpty() }
+        if (
+          deeplink != null &&
+            (!deeplink.startsWith("simorgh://") ||
+              deeplink.length <= "simorgh://".length ||
+              deeplink.any { it.isWhitespace() } ||
+              android.net.Uri.parse(deeplink).host.isNullOrEmpty())
+        ) {
+          Log.e(TAG, "Invalid schedule_notification deeplink: ${params.deeplink}")
+          return "failed"
+        }
+        // Blank task_id/model_name count as absent: the model emits "" for
+        // omitted fields, and authority("") built a simorgh:// link with no
+        // host that tapping the notification could not navigate anywhere.
+        if (deeplink != null) {
+          notificationProtoBuilder.setDeeplink(deeplink)
+        } else if (!params.task_id.isNullOrBlank() && !params.model_name.isNullOrBlank()) {
           val uri =
-            "com.simorgh://model/${params.task_id}/${params.model_name}"
-              .toUri()
-              .buildUpon()
-              .appendQueryParameter("query", params.message)
+            android.net.Uri.Builder()
+              .scheme("simorgh")
+              .authority("model")
+              .appendPath(params.task_id.trim())
+              .appendPath(params.model_name.trim())
+              .appendQueryParameter("query", message)
               .build()
               .toString()
           Log.d(TAG, "Setting constructed deeplink to: $uri")
           notificationProtoBuilder.setDeeplink(uri)
-        } else if (params.task_id != null) {
+        } else if (!params.task_id.isNullOrBlank()) {
           val uri =
-            "com.simorgh://${params.task_id}/"
-              .toUri()
-              .buildUpon()
-              .appendQueryParameter("query", params.message)
+            android.net.Uri.Builder()
+              .scheme("simorgh")
+              .authority(params.task_id.trim())
+              .appendQueryParameter("query", message)
               .build()
               .toString()
           Log.d(TAG, "Setting constructed deeplink to: $uri")
           notificationProtoBuilder.setDeeplink(uri)
         } else {
           val fallbackUri =
-            "com.simorgh://llm_agent_chat/"
-              .toUri()
-              .buildUpon()
-              .appendQueryParameter("query", params.message)
+            android.net.Uri.Builder()
+              .scheme("simorgh")
+              .authority("llm_agent_chat")
+              .appendQueryParameter("query", message)
               .build()
               .toString()
           Log.d(TAG, "Setting fallback deeplink to: $fallbackUri")

@@ -122,12 +122,7 @@ fun LogsViewer(logs: List<LogMessage>, onDismissRequest: () -> Unit) {
           SegmentedButton(
             shape = SegmentedButtonDefaults.itemShape(index, LogMessageLevel.entries.size),
             onCheckedChange = {
-              selectedLevels =
-                if (selectedLevels.contains(level)) {
-                  selectedLevels - level
-                } else {
-                  selectedLevels + level
-                }
+              selectedLevels = toggleLogLevel(selectedLevels, level)
             },
             checked = selectedLevels.contains(level),
           ) {
@@ -139,10 +134,7 @@ fun LogsViewer(logs: List<LogMessage>, onDismissRequest: () -> Unit) {
       // LazyColumn for Logs
       val filteredLogs =
         remember(logs, filterText, selectedLevels) {
-          logs.filter { log ->
-            log.message.contains(filterText.trim(), ignoreCase = true) &&
-              selectedLevels.contains(log.level)
-          }
+          filterLogs(logs, filterText, selectedLevels)
         }
 
       LazyColumn(
@@ -164,6 +156,17 @@ fun LogsViewer(logs: List<LogMessage>, onDismissRequest: () -> Unit) {
 
       Spacer(modifier = Modifier.height(16.dp))
     }
+  }
+}
+
+internal fun filterLogs(
+  logs: List<LogMessage>,
+  filterText: String,
+  selectedLevels: Set<LogMessageLevel>,
+): List<LogMessage> {
+  return logs.filter { log ->
+    log.message.contains(filterText.trim(), ignoreCase = true) &&
+      selectedLevels.contains(log.level)
   }
 }
 
@@ -201,15 +204,9 @@ private fun LogItem(log: LogMessage) {
 
     // Source, LineNumber, and Message Column
     Column(modifier = Modifier.weight(1f)) {
-      if (log.source.isNotEmpty() && log.lineNumber != -1) {
+      logSourceLabel(log)?.let {
         Text(
-          "${log.source}:${log.lineNumber}",
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-        )
-      } else if (log.source.isNotEmpty()) {
-        Text(
-          log.source,
+          it,
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )
@@ -220,6 +217,25 @@ private fun LogItem(log: LogMessage) {
         modifier = Modifier.padding(top = 4.dp),
       )
     }
+  }
+}
+
+internal fun logSourceLabel(log: LogMessage): String? {
+  return when {
+    log.source.isNotEmpty() && log.lineNumber != -1 -> "${log.source}:${log.lineNumber}"
+    log.source.isNotEmpty() -> log.source
+    else -> null
+  }
+}
+
+internal fun toggleLogLevel(
+  selectedLevels: Set<LogMessageLevel>,
+  level: LogMessageLevel,
+): Set<LogMessageLevel> {
+  return if (selectedLevels.contains(level)) {
+    selectedLevels - level
+  } else {
+    selectedLevels + level
   }
 }
 

@@ -206,6 +206,9 @@ fun ChatPanel(
   var pickedAudioClipsCount by remember { mutableIntStateOf(0) }
 
   var showImageLimitBanner by remember { mutableStateOf(false) }
+  // Bumped on every limit hit so the auto-hide timer below restarts even
+  // when the banner is already visible (a Boolean key would not relaunch).
+  var imageLimitBannerTrigger by remember { mutableIntStateOf(0) }
 
   // Stores the heights of the items in the list, indexed by the item index.
   val itemHeights = remember { mutableStateMapOf<Int, Int>() }
@@ -289,8 +292,8 @@ fun ChatPanel(
     }
   }
 
-  // Show the image limit banner for 3 seconds.
-  LaunchedEffect(showImageLimitBanner) {
+  // Show the image limit banner for 3 seconds after the most recent hit.
+  LaunchedEffect(imageLimitBannerTrigger) {
     if (showImageLimitBanner) {
       delay(3000) // 3 seconds
       showImageLimitBanner = false
@@ -756,7 +759,10 @@ fun ChatPanel(
         showImagePicker = showImagePicker,
         showAudioPicker = showAudioPicker,
         showStopButtonWhenInProgress = showStopButtonInInputWhenInProgress,
-        onImageLimitExceeded = { showImageLimitBanner = true },
+        onImageLimitExceeded = {
+          imageLimitBannerTrigger++
+          showImageLimitBanner = true
+        },
         onModelNotSupportImage = { customErrorMessage = modelNotSupportImageMsg },
         onModelNotSupportAudio = { customErrorMessage = modelNotSupportAudioMsg },
       )

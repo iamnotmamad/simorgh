@@ -37,7 +37,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "AGNewReleaseNotifi"
-private const val REPO = "simorgh-app/gallery"
+// This app's own repository (same one ModelManagerViewModel fetches the allowlist from).
+// It previously pointed at the upstream "simorgh-app/gallery", so the banner compared this
+// app's version against an unrelated project's releases.
+private const val REPO = "iamnotmamad/simorgh"
+
+// Unauthenticated GitHub API allows 60 requests/hour/IP; checking on every ON_RESUME burned
+// that quota (shared NAT IPs in particular) and then silently stopped working.
+private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
 data class ReleaseInfo(val html_url: String, val tag_name: String)
 
@@ -47,6 +54,8 @@ fun NewReleaseNotification() {
   var newReleaseUrl by remember { mutableStateOf("") }
   val lifecycleOwner: LifecycleOwner = LocalLifecycleOwner.current
   val coroutineScope = rememberCoroutineScope()
+  var lastCheckMs by remember { mutableStateOf(0L) }
+  var checkInFlight by remember { mutableStateOf(false) }
 
   DisposableEffect(lifecycleOwner) {
     // Create a LifecycleEventObserver to listen for specific lifecycle events.
@@ -54,7 +63,12 @@ fun NewReleaseNotification() {
       // Log or perform actions based on the lifecycle event.
       when (event) {
         Lifecycle.Event.ON_RESUME -> {
+          val nowMs = System.currentTimeMillis()
+          if (checkInFlight || nowMs - lastCheckMs < CHECK_INTERVAL_MS) return@LifecycleEventObserver
+          checkInFlight = true
+          lastCheckMs = nowMs
           coroutineScope.launch {
+            try {
             withContext(Dispatchers.IO) {
               Log.d(TAG, "Checking for new release...")
               val info =
@@ -69,6 +83,9 @@ fun NewReleaseNotification() {
                   newReleaseUrl = info.jsonObj.html_url
                 }
               }
+            }
+            } finally {
+              checkInFlight = false
             }
           }
         }
@@ -115,10 +132,17 @@ fun NewReleaseNotification() {
   }
 }
 
-private fun isNewerRelease(currentRelease: String, newRelease: String): Boolean {
+internal fun isNewerRelease(currentRelease: String, newRelease: String): Boolean {
   // Split the version strings into their individual components (e.g., "0.9.0" -> ["0", "9", "0"])
-  val currentComponents = currentRelease.split('.').map { it.toIntOrNull() ?: 0 }
-  val newComponents = newRelease.split('.').map { it.toIntOrNull() ?: 0 }
+  // Release tags are commonly "v2.7.0" and may carry a suffix ("2.7.0-beta"): strip the
+  // leading v and take the numeric prefix of each component. Before, "v2" parsed as 0, so a
+  // v-prefixed tag was never considered newer than the installed version.
+  fun components(version: String): List<Int> =
+    version.trim().removePrefix("v").removePrefix("V").split('.').map { part ->
+      part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+    }
+  val currentComponents = components(currentRelease)
+  val newComponents = components(newRelease)
 
   // Determine the maximum number of components to iterate through
   val maxComponents = max(currentComponents.size, newComponents.size)

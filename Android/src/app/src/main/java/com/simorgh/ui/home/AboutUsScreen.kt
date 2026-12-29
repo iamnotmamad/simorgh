@@ -132,7 +132,7 @@ fun AboutUsScreen(onBack: () -> Unit) {
                         val intent = Intent(Intent.ACTION_SENDTO).apply {
                             data = Uri.parse("mailto:$email")
                         }
-                        context.startActivity(intent)
+                        runCatching { context.startActivity(intent) }
                     },
                 shape = RoundedCornerShape(24.dp),
                 border = BorderStroke(1.5.dp, getCartoonOutlineColor()),
@@ -177,7 +177,7 @@ fun AboutUsScreen(onBack: () -> Unit) {
                     SocialIconButton(
                         onClick = {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://x.com/persiabot"))
-                            context.startActivity(intent)
+                            runCatching { context.startActivity(intent) }
                         }
                     ) {
                         Icon(
@@ -192,7 +192,7 @@ fun AboutUsScreen(onBack: () -> Unit) {
                     SocialIconButton(
                         onClick = {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/@persiabot"))
-                            context.startActivity(intent)
+                            runCatching { context.startActivity(intent) }
                         }
                     ) {
                         Icon(
@@ -207,7 +207,7 @@ fun AboutUsScreen(onBack: () -> Unit) {
                     SocialIconButton(
                         onClick = {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/persia.bot.official/"))
-                            context.startActivity(intent)
+                            runCatching { context.startActivity(intent) }
                         }
                     ) {
                         androidx.compose.foundation.Image(

@@ -78,6 +78,9 @@ message Settings {
   string recommended_model_name = 13;
   int64 last_rating_prompt_time_ms = 14;
   bool is_rating_prompt_disabled = 15;
+  // Inverted so the proto3 default (false) keeps AI chat naming enabled,
+  // matching the previous in-memory default for existing installs.
+  bool is_ai_chat_naming_disabled = 16;
 }
 
 message McpAuth {

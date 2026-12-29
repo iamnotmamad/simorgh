@@ -143,14 +143,17 @@ fun SkillTesterBottomSheet(agentTools: AgentTools, skill: Skill, onDismiss: () -
                       skillName = skill.name,
                       url = url,
                     )
-                  MessageBodyWebview(
-                    message =
-                      ChatMessageWebView(
-                        url = finalUrl,
-                        iframe = webview.iframe == true,
-                        aspectRatio = 1.333f,
-                      )
-                  )
+                  // Blank means no/unsafe url; do not render an empty webview.
+                  if (finalUrl.isNotBlank()) {
+                    MessageBodyWebview(
+                      message =
+                        ChatMessageWebView(
+                          url = finalUrl,
+                          iframe = webview.iframe == true,
+                          aspectRatio = 1.333f,
+                        )
+                    )
+                  }
                 }
               }
             }
@@ -179,7 +182,18 @@ fun SkillTesterBottomSheet(agentTools: AgentTools, skill: Skill, onDismiss: () -
               if (url == null) {
                 error = "JS skill url not specified"
               } else {
-                val action = CallJsAgentAction(url = url, data = inputData)
+                // The Custom Data field was never read: the skill always ran
+                // with an empty secret, so a skill needing its secret/custom
+                // value could not be tested here at all. It is the second
+                // argument of simorgh_get_result(data, secret), same as in
+                // the agent chat path.
+                val action =
+                  CallJsAgentAction(
+                    url = url,
+                    data = inputData,
+                    secret = customData,
+                    skillName = skill.name,
+                  )
                 agentTools.sendAgentAction(action)
                 val curResult = action.result.await()
 

@@ -84,6 +84,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.simorgh.ui.common.getCartoonOutlineColor
+import com.simorgh.ui.common.deviceMemoryInGb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -369,7 +370,7 @@ private fun findBestModel(models: List<Model>, context: Context): Model? {
   val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
   val memoryInfo = ActivityManager.MemoryInfo()
   activityManager.getMemoryInfo(memoryInfo)
-  val totalMemGb = memoryInfo.totalMem / (1024 * 1024 * 1024f)
+  val totalMemGb = deviceMemoryInGb(memoryInfo)
   return models.filter { it.isLlm }.minByOrNull { model ->
     val minMem = model.minDeviceMemoryInGb ?: 0
     if (minMem <= totalMemGb) totalMemGb - minMem else Float.MAX_VALUE

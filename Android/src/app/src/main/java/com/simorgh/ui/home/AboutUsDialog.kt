@@ -80,7 +80,7 @@ fun AboutUsDialog(onDismiss: () -> Unit) {
                         val intent = Intent(Intent.ACTION_SENDTO).apply {
                             data = Uri.parse("mailto:$email")
                         }
-                        context.startActivity(intent)
+                        runCatching { context.startActivity(intent) }
                     }) {
                         Text(
                             stringResource(R.string.support_label, email),
@@ -105,7 +105,7 @@ fun AboutUsDialog(onDismiss: () -> Unit) {
                                 try {
                                     context.startActivity(intent)
                                 } catch (e: Exception) {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://myket.ir/app/$packageName")))
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://myket.ir/app/$packageName"))) }
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -126,7 +126,7 @@ fun AboutUsDialog(onDismiss: () -> Unit) {
                                 try {
                                     context.startActivity(intent)
                                 } catch (e: Exception) {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://myket.ir/app/$packageName")))
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://myket.ir/app/$packageName"))) }
                                 }
                             },
                             modifier = Modifier.weight(1f),

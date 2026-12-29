@@ -72,12 +72,16 @@ data class AllowedModel(
       if (socToModelFiles?.isNotEmpty() == true) {
         socToModelFiles.get(SOC)?.let { info ->
           Log.d(TAG, "Found soc-specific model files for model $name: $info")
-          version = info.commitHash ?: "-"
-          downloadedFileName = info.modelFile ?: "-"
+          // Fall back per-field to the base file: a partial SOC entry used to
+          // produce version/fileName "-" and a ".../null/null" download URL,
+          // making the model undownloadable on that SOC instead of using the
+          // generic file.
+          version = info.commitHash ?: version
+          downloadedFileName = info.modelFile ?: downloadedFileName
           downloadUrl =
             info.url
-              ?: "https://huggingface.co/$modelId/resolve/${info.commitHash}/${info.modelFile}?download=true"
-          sizeInBytes = info.sizeInBytes ?: -1
+              ?: "https://huggingface.co/$modelId/resolve/$version/$downloadedFileName?download=true"
+          sizeInBytes = info.sizeInBytes ?: sizeInBytes
         }
       }
     }
@@ -92,8 +96,16 @@ data class AllowedModel(
     var configs: MutableList<Config> = mutableListOf()
     var llmMaxToken = 1024
     var llmMaxContextLength: Int? = null
-    var accelerators: List<Accelerator> = DEFAULT_ACCELERATORS
-    var visionAccelerator: Accelerator = DEFAULT_VISION_ACCELERATOR
+    // GPU is removed on Pixel 10 below, so the fallback must not be the GPU
+    // default either: a gpu-only accelerators entry in the (remote) allowlist
+    // re-added GPU through the ifEmpty fallback, a missing/invalid entry
+    // skipped the removal entirely, and the vision accelerator stayed on the
+    // GPU default. ModelImportDialog already excludes GPU on Pixel 10.
+    val defaultAccelerators =
+      if (isPixel10()) listOf(Accelerator.CPU) else DEFAULT_ACCELERATORS
+    var accelerators: List<Accelerator> = defaultAccelerators
+    var visionAccelerator: Accelerator =
+      if (isPixel10()) Accelerator.CPU else DEFAULT_VISION_ACCELERATOR
 
     var finalDescription = description
     var acceleratorsStr = defaultConfig.accelerators
@@ -110,32 +122,18 @@ data class AllowedModel(
       llmMaxToken = defaultConfig.maxTokens ?: 1024
       llmMaxContextLength = defaultConfig.maxContextLength
       if (acceleratorsStr != null) {
-        val items = acceleratorsStr.split(",")
-        accelerators = mutableListOf()
-        for (item in items) {
-          if (item == "cpu") {
-            accelerators.add(Accelerator.CPU)
-          } else if (item == "gpu") {
-            accelerators.add(Accelerator.GPU)
-          } else if (item == "npu") {
-            accelerators.add(Accelerator.NPU)
-          } else if (item == "tpu") {
-            accelerators.add(Accelerator.TPU)
-          }
-        }
+        val parsed = parseAccelerators(acceleratorsStr, defaultAccelerators).toMutableList()
         // Remove GPU from pixel 10 devices.
         if (isPixel10()) {
-          accelerators.remove(Accelerator.GPU)
+          parsed.remove(Accelerator.GPU)
         }
+        accelerators = parsed.ifEmpty { defaultAccelerators }
       }
       if (defaultConfig.visionAccelerator != null) {
-        val accelerator = defaultConfig.visionAccelerator
-        if (accelerator == "cpu") {
+        visionAccelerator =
+          parseVisionAccelerator(defaultConfig.visionAccelerator, visionAccelerator)
+        if (isPixel10() && visionAccelerator == Accelerator.GPU) {
           visionAccelerator = Accelerator.CPU
-        } else if (accelerator == "gpu") {
-          visionAccelerator = Accelerator.GPU
-        } else if (accelerator == "npu") {
-          visionAccelerator = Accelerator.NPU
         }
       }
       val npuOnly =
@@ -211,7 +209,14 @@ data class AllowedModel(
       runtimeType = runtimeType ?: RuntimeType.LITERT_LM,
       aicoreReleaseStage = aicoreReleaseStage,
       aicorePreference = aicorePreference,
-      parentModelName = parentModelName,
+      // A blank/whitespace-only (or self-referencing) parent name hides
+      // the model entirely: ModelList only renders models with an empty
+      // parent at top level and groups the rest under the exact parent
+      // name, so " " or " Gemma " (padded in the remote allowlist)
+      // matched no parent card and the variant was unreachable. Trim it
+      // and treat blank/self as no parent (standalone model).
+      parentModelName =
+        parentModelName?.trim()?.takeIf { it.isNotEmpty() && it != name },
       variantLabel = variantLabel,
       capabilityToTaskTypes = capabilityToTaskTypes ?: emptyMap(),
       updatableModelFiles = updatableModelFiles ?: listOf(),

@@ -5,13 +5,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.runtime.Composable
 import com.simorgh.R
+import com.simorgh.runtime.runtimeHelper
 import com.simorgh.customtasks.common.CustomTask
 import com.simorgh.customtasks.common.CustomTaskDataForBuiltinTask
 import com.simorgh.data.BuiltInTaskId
 import com.simorgh.data.Category
 import com.simorgh.data.Model
 import com.simorgh.data.Task
-import com.simorgh.ui.llmchat.LlmChatModelHelper
 import com.google.ai.edge.litertlm.Contents
 import dagger.Module
 import dagger.Provides
@@ -47,7 +47,8 @@ class LlmSingleTurnTask @Inject constructor() : CustomTask {
     systemInstruction: Contents?,
     onDone: (String) -> Unit,
   ) {
-    LlmChatModelHelper.initialize(
+    // runtimeHelper so AICore models are not loaded from a file path.
+    model.runtimeHelper.initialize(
       context = context,
       model = model,
       taskId = task.id,
@@ -55,6 +56,7 @@ class LlmSingleTurnTask @Inject constructor() : CustomTask {
       supportAudio = false,
       onDone = onDone,
       systemInstruction = systemInstruction,
+      coroutineScope = coroutineScope,
     )
   }
 
@@ -64,7 +66,7 @@ class LlmSingleTurnTask @Inject constructor() : CustomTask {
     model: Model,
     onDone: () -> Unit,
   ) {
-    LlmChatModelHelper.cleanUp(model = model, onDone = onDone)
+    model.runtimeHelper.cleanUp(model = model, onDone = onDone)
   }
 
   @Composable

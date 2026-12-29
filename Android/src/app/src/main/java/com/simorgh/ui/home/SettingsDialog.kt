@@ -215,14 +215,21 @@ fun SettingsDialog(
                         selectedTheme = theme
                         ThemeSettings.themeOverride.value = theme
                         modelManagerViewModel.saveThemeOverride(theme)
-                        val uiModeManager =
-                          context.applicationContext.getSystemService(Context.UI_MODE_SERVICE)
-                            as UiModeManager
-                        when (theme) {
-                          Theme.THEME_AUTO -> uiModeManager.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
-                          Theme.THEME_LIGHT -> uiModeManager.setApplicationNightMode(UiModeManager.MODE_NIGHT_NO)
-                          Theme.THEME_DARK -> uiModeManager.setApplicationNightMode(UiModeManager.MODE_NIGHT_YES)
-                          else -> {}
+                        // UiModeManager.setApplicationNightMode is API 31+; minSdk is 28,
+                        // so calling it unguarded crashed with NoSuchMethodError on
+                        // Android 9-11 as soon as a theme option was tapped. The Compose
+                        // theme already follows ThemeSettings.themeOverride above; this
+                        // call only syncs the system per-app night mode where available.
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                          val uiModeManager =
+                            context.applicationContext.getSystemService(Context.UI_MODE_SERVICE)
+                              as UiModeManager
+                          when (theme) {
+                            Theme.THEME_AUTO -> uiModeManager.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
+                            Theme.THEME_LIGHT -> uiModeManager.setApplicationNightMode(UiModeManager.MODE_NIGHT_NO)
+                            Theme.THEME_DARK -> uiModeManager.setApplicationNightMode(UiModeManager.MODE_NIGHT_YES)
+                            else -> {}
+                          }
                         }
                       },
                     contentAlignment = Alignment.Center
@@ -269,6 +276,7 @@ fun SettingsDialog(
                       )
                       .clickable {
                         ThemeSettings.aiChatNamingEnabled.value = enabledValue
+                        modelManagerViewModel.saveAiChatNamingEnabled(enabledValue)
                       },
                     contentAlignment = Alignment.Center
                   ) {

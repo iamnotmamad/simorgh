@@ -43,6 +43,7 @@ import com.simorgh.ui.theme.customColors
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,26 +69,62 @@ fun AudioPlaybackPanel(
   val coroutineScope = rememberCoroutineScope()
   var isPlaying by remember { mutableStateOf(false) }
   val audioTrackState = remember { mutableStateOf<AudioTrack?>(null) }
+  // Generation of the current playback session. Stopping and immediately replaying used to
+  // let the old coroutine's finally/onCompletion flip isPlaying off for the new session, and
+  // its cleanup stopped whatever track was current by then (the new one).
+  val playbackGeneration = remember { mutableStateOf(0) }
   val durationInSeconds =
-    remember(audioData) {
+    remember(audioData, sampleRate) {
       // PCM 16-bit
       val bytesPerSample = 2
       val bytesPerFrame = bytesPerSample * 1 // mono
       val totalFrames = audioData.size.toDouble() / bytesPerFrame
-      totalFrames / sampleRate
+      // A non-positive rate (corrupt restored clip) made the duration
+      // Infinity; the play button already refuses such clips.
+      if (sampleRate > 0) totalFrames / sampleRate else 0.0
     }
   val barCount =
     remember(durationInSeconds) {
       val f = durationInSeconds / MAX_AUDIO_CLIP_DURATION_SEC
-      ((MAX_BAR_COUNT - MIN_BAR_COUNT) * f + MIN_BAR_COUNT).toInt()
+      // Clamp to the designed range: a restored clip longer than the
+      // recording cap (or with a tiny stored sample rate) produced
+      // millions of bars -- an equally huge amplitude list and canvas
+      // width -- and OOM/crashed when the history was opened.
+      ((MAX_BAR_COUNT - MIN_BAR_COUNT) * f + MIN_BAR_COUNT)
+        .toInt()
+        .coerceIn(MIN_BAR_COUNT, MAX_BAR_COUNT)
     }
   val amplitudeLevels =
-    remember(audioData) { generateAmplitudeLevels(audioData = audioData, barCount = barCount) }
+    remember(audioData, barCount) {
+      generateAmplitudeLevels(audioData = audioData, barCount = barCount)
+    }
   var playbackProgress by remember { mutableFloatStateOf(0f) }
+
+  // Message/attachment rows are composed by position without keys, so this
+  // slot can be handed a different clip while the previous one is still
+  // playing (history load, model switch, removing an earlier picked clip).
+  // The waveform/duration follow the new data, but isPlaying/progress/the
+  // AudioTrack belonged to the old clip, which kept playing under the new
+  // message. Stop the old session when the clip identity changes.
+  val playedClip = remember { mutableStateOf<Pair<ByteArray, Int>?>(null) }
+  LaunchedEffect(audioData, sampleRate) {
+    val previous = playedClip.value
+    if (previous != null && (previous.first !== audioData || previous.second != sampleRate)) {
+      playbackGeneration.value++
+      val audioTrack = audioTrackState.value
+      audioTrack?.stop()
+      audioTrack?.release()
+      audioTrackState.value = null
+      isPlaying = false
+      playbackProgress = 0f
+    }
+    playedClip.value = audioData to sampleRate
+  }
 
   // Reset when a new recording is started.
   LaunchedEffect(isRecording) {
     if (isRecording) {
+      playbackGeneration.value++
       val audioTrack = audioTrackState.value
       audioTrack?.stop()
       isPlaying = false
@@ -98,9 +135,11 @@ fun AudioPlaybackPanel(
   // Cleanup on Composable Disposal.
   DisposableEffect(Unit) {
     onDispose {
+      playbackGeneration.value++
       val audioTrack = audioTrackState.value
       audioTrack?.stop()
       audioTrack?.release()
+      audioTrackState.value = null
     }
   }
 
@@ -110,18 +149,24 @@ fun AudioPlaybackPanel(
       onClick = {
         coroutineScope.launch {
           if (!isPlaying) {
+            if (audioData.isEmpty() || sampleRate <= 0) return@launch
             isPlaying = true
+            val generation = ++playbackGeneration.value
             playAudio(
               audioTrackState = audioTrackState,
               audioData = audioData,
               sampleRate = sampleRate,
-              onProgress = { playbackProgress = it },
+              isCurrent = { playbackGeneration.value == generation },
+              onProgress = { if (playbackGeneration.value == generation) playbackProgress = it },
               onCompletion = {
-                playbackProgress = 0f
-                isPlaying = false
+                if (playbackGeneration.value == generation) {
+                  playbackProgress = 0f
+                  isPlaying = false
+                }
               },
             )
           } else {
+            playbackGeneration.value++
             stopPlayAudio(audioTrackState = audioTrackState)
             playbackProgress = 0f
             isPlaying = false
@@ -211,6 +256,7 @@ private suspend fun playAudio(
   audioTrackState: MutableState<AudioTrack?>,
   audioData: ByteArray,
   sampleRate: Int,
+  isCurrent: () -> Boolean,
   onProgress: (Float) -> Unit,
   onCompletion: () -> Unit,
 ) {
@@ -246,8 +292,10 @@ private suspend fun playAudio(
       audioTrack.write(audioData, 0, audioData.size)
       audioTrack.play()
 
-      // Coroutine to monitor progress
-      while (isActive && audioTrack.playState == AudioTrack.PLAYSTATE_PLAYING) {
+      // Coroutine to monitor progress. The delay matters: without it this was a busy-spin
+      // hammering playbackHeadPosition for the whole clip (CPU/battery), since only the
+      // progress callback was throttled, not the loop itself.
+      while (isActive && isCurrent() && audioTrack.playState == AudioTrack.PLAYSTATE_PLAYING) {
         val currentFrames = audioTrack.playbackHeadPosition
         if (currentFrames >= totalFrames) {
           break // Exit loop when playback is done
@@ -258,10 +306,12 @@ private suspend fun playAudio(
           onProgress(progress)
           lastProgressUpdateMs = curMs
         }
+        delay(30)
       }
 
-      if (isActive) {
-        audioTrackState.value?.stop()
+      // Stop only this session's track, never a newer session's.
+      if (isActive && isCurrent()) {
+        audioTrack.stop()
       }
     }
   } catch (e: Exception) {
@@ -285,7 +335,7 @@ private fun stopPlayAudio(audioTrackState: MutableState<AudioTrack?>) {
  * Processes a raw PCM 16-bit audio byte array to generate a list of normalized amplitude levels for
  * visualization.
  */
-private fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<Float> {
+internal fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<Float> {
   if (audioData.isEmpty()) {
     return List(barCount) { 0f }
   }
@@ -300,7 +350,9 @@ private fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<F
   }
 
   // 2. Determine the size of each chunk
-  val chunkSize = samples.size / barCount
+  // Ceil, not floor: with floor division the tail of the clip (up to barCount-1 samples,
+  // and proportionally more for short clips) never appeared in the waveform.
+  val chunkSize = (samples.size + barCount - 1) / barCount
   val amplitudeLevels = mutableListOf<Float>()
 
   // 3. Get the max value for each chunk

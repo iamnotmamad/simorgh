@@ -22,6 +22,11 @@ class CallJsAgentAction(
   val url: String,
   val data: String,
   val secret: String = "",
+  // Canonical skill name, for analytics identity only. Deriving it from
+  // the URL in the consumer leaked the full remote skill URL (including
+  // any userinfo) into analytics when the path had no "/skills/" segment,
+  // and missed the skill entirely when the import dir name differed.
+  val skillName: String = "",
   val result: CompletableDeferred<String> = CompletableDeferred(),
 ) : AgentAction(name = AgentActionName.CALL_JS_SKILL) {}
 
@@ -55,6 +60,10 @@ enum class PermissionResult {
 /** An [AgentAction] to request user permission for a specific MCP tool call. */
 class AskMcpToolCallPermissionAction(
   val toolName: String,
+  // URL of the server that will actually run the tool. Tool names are not
+  // unique across servers, so persisting an "always allow" grant by tool
+  // name alone could grant it on a different server's same-named tool.
+  val serverUrl: String,
   val argument: String,
   val result: CompletableDeferred<PermissionResult> = CompletableDeferred(),
 ) : AgentAction(name = AgentActionName.ASK_MCP_TOOL_CALL_PERMISSION)

@@ -21,7 +21,9 @@ object SystemPromptHelper {
   suspend fun getEffectiveSystemPrompt(repo: SystemPromptRepository?, task: Task): String {
     if (repo == null) return task.defaultSystemPrompt
     val customPrompt = repo.getCustomSystemPrompt(task.id).firstOrNull()
-    return customPrompt ?: task.defaultSystemPrompt
+    // Treat a stored blank prompt (saved by older versions) as unset so the
+    // task default applies again instead of an empty system instruction.
+    return customPrompt?.takeIf { it.isNotBlank() } ?: task.defaultSystemPrompt
   }
 }
 

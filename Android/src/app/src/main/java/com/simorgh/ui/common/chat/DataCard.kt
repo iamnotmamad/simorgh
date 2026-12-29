@@ -34,13 +34,12 @@ fun DataCard(
   highlight: Boolean = false,
   showPlaceholder: Boolean = false,
 ) {
-  var strValue = "-"
+  val strValue = dataCardValueLabel(value, showPlaceholder)
   Column(modifier = Modifier.semantics { isTraversalGroup = true }) {
     Text(label, style = labelSmallNarrowMedium)
     if (showPlaceholder) {
       Text("-", style = bodySmallMediumNarrow)
     } else {
-      strValue = if (value == null) "-" else "%.2f".format(value)
       if (highlight) {
         Text(strValue, style = bodySmallMediumNarrowBold, color = MaterialTheme.colorScheme.primary)
       } else {
@@ -50,6 +49,14 @@ fun DataCard(
     if (strValue != "-") {
       Text(unit, style = labelSmallNarrow, modifier = Modifier.alpha(0.5f).offset(y = (-1).dp))
     }
+  }
+}
+
+internal fun dataCardValueLabel(value: Float?, showPlaceholder: Boolean): String {
+  return if (showPlaceholder || value == null) {
+    "-"
+  } else {
+    "%.2f".format(value)
   }
 }
 
