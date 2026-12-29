@@ -91,6 +91,12 @@ internal fun waveformBarHeightPx(level: Float, canvasHeightPx: Float): Float {
   return (safeLevel * canvasHeightPx).coerceIn(minimumHeight, canvasHeightPx)
 }
 
+internal fun waveformBarWidthPx(canvasWidthPx: Float, barCount: Int, barSpacePx: Float): Float {
+  if (barCount <= 0 || canvasWidthPx.isNaN() || canvasWidthPx <= 0f) return 0f
+  val safeBarSpacePx = if (barSpacePx.isNaN() || barSpacePx < 0f) 0f else barSpacePx
+  return ((canvasWidthPx - safeBarSpacePx * (barCount - 1)) / barCount).coerceAtLeast(0f)
+}
+
 /**
  * A Composable that displays an audio playback panel, including play/stop controls, a waveform
  * visualization, and the duration of the audio clip.
@@ -239,7 +245,7 @@ private fun AmplitudeBarGraph(
 
   Canvas(modifier = modifier) {
     val barCount = amplitudeLevels.size
-    val barWidth = (size.width - BAR_SPACE.dp.toPx() * (barCount - 1)) / barCount
+    val barWidth = waveformBarWidthPx(size.width, barCount, BAR_SPACE.dp.toPx())
     val cornerRadius = CornerRadius(x = barWidth, y = barWidth)
 
     // Use drawIntoCanvas for advanced blend mode operations
