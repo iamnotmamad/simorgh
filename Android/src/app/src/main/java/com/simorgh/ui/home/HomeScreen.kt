@@ -78,7 +78,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -390,14 +389,13 @@ private fun NewHeader(
   CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Surface(
       modifier = modifier
-        .padding(horizontal = 16.dp)
-        .shadow(8.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black, spotColor = Color.Black),
+        .padding(horizontal = 20.dp),
       shape = RoundedCornerShape(24.dp),
-      color = MaterialTheme.colorScheme.surface,
-      border = BorderStroke(1.5.dp, getCartoonOutlineColor())
+      color = MaterialTheme.colorScheme.surfaceContainerLowest,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
       Row(
-        modifier = Modifier.padding(12.dp).fillMaxWidth(),
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp).fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -413,31 +411,38 @@ private fun NewHeader(
 
 @Composable
 private fun HeaderIconButton(icon: ImageVector, onClick: () -> Unit, label: String, isSelected: Boolean = false, modifier: Modifier = Modifier) {
-  Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+  Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Box(
       modifier = Modifier
         .size(54.dp)
         .clip(RoundedCornerShape(18.dp))
-        .background(if (isSelected) SimorghOrange.copy(alpha = 0.15f) else Color.Transparent)
-        .border(if (isSelected) BorderStroke(2.dp, SimorghOrange) else BorderStroke(0.dp, Color.Transparent), RoundedCornerShape(18.dp))
+        .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
         .clickable(onClick = onClick),
       contentAlignment = Alignment.Center,
     ) {
       Icon(
         imageVector = icon,
         contentDescription = label,
-        tint = if (isSelected) SimorghOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.size(28.dp),
       )
     }
     Text(
       text = label, 
-      style = MaterialTheme.typography.labelSmall, 
-      color = if (isSelected) SimorghOrange else MaterialTheme.colorScheme.onSurface,
-      fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+      style = MaterialTheme.typography.labelLarge,
+      fontSize = 13.sp,
+      lineHeight = 20.sp,
+      color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
       maxLines = 1,
       textAlign = TextAlign.Center,
       modifier = Modifier.fillMaxWidth()
+    )
+    Box(
+      modifier = Modifier
+        .size(8.dp)
+        .clip(CircleShape)
+        .background(if (isSelected) SimorghOrange else Color.Transparent)
     )
   }
 }
@@ -448,15 +453,13 @@ private fun ResourceMonitorCard(context: Context) {
   val storageInfo = getStorageUsage()
 
   Card(
-    modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()
-      .shadow(8.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black),
-    shape = RoundedCornerShape(28.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    border = BorderStroke(1.5.dp, getCartoonOutlineColor())
+    modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth(),
+    shape = RoundedCornerShape(24.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
   ) {
     Box {
-      CartoonParticles(modifier = Modifier.matchParentSize())
-      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+      Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ResourceRow(if (LocalLayoutDirection.current == LayoutDirection.Rtl) "رم (RAM)" else "RAM", ramInfo.first, ramInfo.second, Icons.Rounded.Memory)
         ResourceRow(if (LocalLayoutDirection.current == LayoutDirection.Rtl) "حافظه (Storage)" else "Storage", storageInfo.first, storageInfo.second, Icons.Rounded.SdStorage)
       }
@@ -468,22 +471,21 @@ private fun ResourceMonitorCard(context: Context) {
 private fun ResourceRow(label: String, percent: Float, valueText: String, icon: ImageVector) {
   Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          Box(modifier = Modifier.size(36.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)).border(1.2.dp, getCartoonOutlineColor(), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-              Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+          Box(modifier = Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+              Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
           }
-          Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
+          Text(label, style = MaterialTheme.typography.titleMedium, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold)
       }
       Surface(
-          color = MaterialTheme.colorScheme.surfaceVariant,
-          shape = RoundedCornerShape(8.dp),
-          border = BorderStroke(1.2.dp, getCartoonOutlineColor())
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          shape = RoundedCornerShape(8.dp)
       ) {
-          Text(valueText, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Text(valueText, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    Box(modifier = Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).border(1.2.dp, getCartoonOutlineColor(), CircleShape)) {
-        Box(modifier = Modifier.fillMaxWidth(percent).fillMaxHeight().background(SimorghOrange, CircleShape).border(1.2.dp, getCartoonOutlineColor(), CircleShape))
+    Box(modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer)) {
+        Box(modifier = Modifier.fillMaxWidth(percent).fillMaxHeight().background(MaterialTheme.colorScheme.primary, CircleShape))
     }
   }
 }
@@ -491,7 +493,7 @@ private fun ResourceRow(label: String, percent: Float, valueText: String, icon: 
 @Composable
 private fun ActionCardsRow(onMiniAppsClick: () -> Unit, onSeekerClick: () -> Unit) {
   val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-  Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+  Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     ActionCard(
       title = if (isRtl) "چت هوشمند" else "Smart Chat",
       subtitle = if (isRtl) "چت | تصویر | صدا" else "Chat | Image | Audio",
@@ -512,20 +514,19 @@ private fun ActionCardsRow(onMiniAppsClick: () -> Unit, onSeekerClick: () -> Uni
 @Composable
 private fun ActionCard(title: String, subtitle: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
   Card(
-    modifier = modifier.aspectRatio(1f).shadow(8.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black).clickable(onClick = onClick),
-    shape = RoundedCornerShape(28.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-    border = BorderStroke(1.5.dp, getCartoonOutlineColor())
+    modifier = modifier.aspectRatio(1f).clickable(onClick = onClick),
+    shape = RoundedCornerShape(24.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
   ) {
     Box {
-      CartoonParticles(modifier = Modifier.matchParentSize())
-      Column(modifier = Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(modifier = Modifier.size(60.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).border(2.dp, getCartoonOutlineColor(), CircleShape), contentAlignment = Alignment.Center) {
-          Icon(icon, null, modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+      Column(modifier = Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(modifier = Modifier.size(56.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+          Icon(icon, null, modifier = Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 1)
-        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp), lineHeight = 14.sp, maxLines = 2)
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp), lineHeight = 20.sp, maxLines = 2)
       }
     }
   }
@@ -539,41 +540,40 @@ private fun QuickRunCard(
 ) {
   val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   Card(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).shadow(8.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black),
-    shape = RoundedCornerShape(28.dp),
-    colors = CardDefaults.cardColors(containerColor = SimorghOrange),
-    border = BorderStroke(2.dp, getCartoonOutlineColor())
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+    shape = RoundedCornerShape(24.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
   ) {
-    Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-      CartoonParticles(modifier = Modifier.matchParentSize(), color = Color.White.copy(alpha = 0.2f))
+    Box(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
       
       Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
-        Surface(color = MaterialTheme.colorScheme.surface, shape = CircleShape, border = BorderStroke(1.5.dp, getCartoonOutlineColor())) {
+        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
           Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(R.string.onboarding_smart_run), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Black)
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(SimorghOrange))
+            Text(stringResource(R.string.onboarding_smart_run), style = MaterialTheme.typography.labelLarge, fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(16.dp), tint = SimorghOrange)
           }
         }
         Spacer(modifier = Modifier.height(12.dp))
         
         if (isPersonalized) {
-            Text(bestModel?.displayName?.ifEmpty { bestModel.name } ?: "Gemma 4 E2B IT", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = Color.White)
-            Text(if (isRtl) "این مدل بهترین کارایی را روی گوشی شما دارد." else "This model has the best performance on your device.", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.95f), modifier = Modifier.padding(top = 4.dp))
+            Text(bestModel?.displayName?.ifEmpty { bestModel.name } ?: "Gemma 4 E2B IT", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text(if (isRtl) "این مدل بهترین کارایی را روی گوشی شما دارد." else "This model has the best performance on your device.", style = MaterialTheme.typography.bodySmall, fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         } else {
-            Text(if (isRtl) "بهترین مدل برای شما چیست؟" else "What is the best model for you?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = Color.White)
-            Text(if (isRtl) "برای دریافت پیشنهاد شخصی‌سازی شده کلیک کنید." else "Click to get a personalized recommendation.", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.95f), modifier = Modifier.padding(top = 4.dp))
+            Text(if (isRtl) "بهترین مدل برای شما چیست؟" else "What is the best model for you?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Text(if (isRtl) "برای دریافت پیشنهاد شخصی‌سازی شده کلیک کنید." else "Click to get a personalized recommendation.", style = MaterialTheme.typography.bodySmall, fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }
 
         Spacer(modifier = Modifier.height(12.dp))
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .background(Color.White, CircleShape)
-                .border(2.dp, getCartoonOutlineColor(), CircleShape)
+                .background(MaterialTheme.colorScheme.primary, CircleShape)
                 .clickable { onModelsClicked() }, 
             contentAlignment = Alignment.Center
         ) {
-          Icon(if (isRtl) Icons.AutoMirrored.Rounded.KeyboardArrowLeft else Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color.Black, modifier = Modifier.size(20.dp))
+          Icon(if (isRtl) Icons.AutoMirrored.Rounded.KeyboardArrowLeft else Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
         }
       }
     }

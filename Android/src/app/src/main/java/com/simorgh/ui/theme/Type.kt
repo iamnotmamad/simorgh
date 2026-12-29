@@ -76,10 +76,10 @@ val bodySmallMediumNarrowBold =
 val homePageTitleStyle =
   baseline.displayMedium.copy(
     fontFamily = appFontFamily,
-    fontSize = 48.sp,
-    lineHeight = 48.sp,
+    fontSize = 40.sp,
+    lineHeight = 52.sp,
     letterSpacing = 0.sp,
-    fontWeight = FontWeight.Medium,
+    fontWeight = FontWeight.ExtraBold,
   )
 
 val bodyLargeNarrow = baseline.bodyLarge.copy(fontFamily = appFontFamily, letterSpacing = 0.sp)

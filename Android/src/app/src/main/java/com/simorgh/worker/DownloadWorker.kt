@@ -317,7 +317,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) :
                       // Calculate remaining seconds
                       var remainingMs = 0f
                       if (bytesPerMs > 0f && totalBytes > 0L) {
-                        remainingMs = (totalBytes - downloadedBytes) / bytesPerMs
+                        remainingMs = ((totalBytes - downloadedBytes).coerceAtLeast(0L)) / bytesPerMs
                       }
 
                       setProgress(
