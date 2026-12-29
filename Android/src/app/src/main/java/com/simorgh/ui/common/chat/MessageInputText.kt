@@ -982,7 +982,7 @@ fun MessageInputText(
                   }
                 }
 
-                override fun onCaptureError(exception: ImageCaptureException) {
+                override fun onError(exception: ImageCaptureException) {
                   // Without this a failed capture left the sheet up with no
                   // feedback and (now) the in-flight flag set, so the
                   // shutter could never be retried.

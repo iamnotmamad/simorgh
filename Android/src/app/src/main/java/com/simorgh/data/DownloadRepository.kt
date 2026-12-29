@@ -86,8 +86,8 @@ class DefaultDownloadRepository(
    */
   private data class ObservedDownload(
     val modelName: String,
-    val liveData: LiveData<WorkInfo>,
-    val observer: Observer<WorkInfo>,
+    val liveData: LiveData<WorkInfo?>,
+    val observer: Observer<WorkInfo?>,
   )
 
   private val observedDownloads = mutableMapOf<UUID, ObservedDownload>()
@@ -231,7 +231,7 @@ class DefaultDownloadRepository(
     // second one that would replay the current state.
     removeDownloadObserver(workerId)
     val liveData = workManager.getWorkInfoByIdLiveData(workerId)
-    val observer = Observer<WorkInfo> { workInfo ->
+    val observer = Observer<WorkInfo?> { workInfo ->
       if (workInfo != null) {
         when (workInfo.state) {
           WorkInfo.State.ENQUEUED -> {
