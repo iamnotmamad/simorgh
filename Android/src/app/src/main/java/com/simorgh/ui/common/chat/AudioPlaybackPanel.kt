@@ -113,6 +113,31 @@ internal fun scaledWaveformLevel(level: Float, scaleFactor: Float): Float {
   return level * scaleFactor
 }
 
+internal fun waveformMaxLevel(levels: List<Float>): Float {
+  return levels.max()
+}
+
+internal fun waveformSampleCount(rawDataSize: Int): Int {
+  return rawDataSize / 2
+}
+
+internal fun emptyWaveformLevels(barCount: Int): List<Float> {
+  return List(barCount) { 0f }
+}
+
+internal fun waveformChunkMaxAmplitude(currentMax: Double, sample: Short): Double {
+  return maxOf(currentMax, kotlin.math.abs(sample.toDouble()))
+}
+
+internal fun audioPlaybackProgress(currentFrames: Int, totalFrames: Int): Float {
+  if (totalFrames <= 0) return 0f
+  return (currentFrames.toFloat() / totalFrames).coerceIn(0f, 1f)
+}
+
+internal fun shouldUpdatePlaybackProgress(currentMs: Long, lastUpdateMs: Long): Boolean {
+  return currentMs - lastUpdateMs > 30
+}
+
 internal fun waveformBarHeightPx(level: Float, canvasHeightPx: Float): Float {
   if (canvasHeightPx.isNaN() || canvasHeightPx <= 0f) return 0f
   val safeLevel = if (level.isNaN() || level < 0f) 0f else level
@@ -372,9 +397,9 @@ private suspend fun playAudio(
         if (currentFrames >= totalFrames) {
           break // Exit loop when playback is done
         }
-        val progress = currentFrames.toFloat() / totalFrames
+        val progress = audioPlaybackProgress(currentFrames, totalFrames)
         val curMs = System.currentTimeMillis()
-        if (curMs - lastProgressUpdateMs > 30) {
+        if (shouldUpdatePlaybackProgress(curMs, lastProgressUpdateMs)) {
           onProgress(progress)
           lastProgressUpdateMs = curMs
         }
@@ -409,16 +434,16 @@ private fun stopPlayAudio(audioTrackState: MutableState<AudioTrack?>) {
  */
 internal fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<Float> {
   if (audioData.isEmpty()) {
-    return List(barCount) { 0f }
+    return emptyWaveformLevels(barCount)
   }
 
   // 1. Parse bytes into 16-bit short samples (PCM 16-bit)
   val shortBuffer = ByteBuffer.wrap(audioData).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-  val samples = ShortArray(shortBuffer.remaining())
+  val samples = ShortArray(waveformSampleCount(audioData.size))
   shortBuffer.get(samples)
 
   if (samples.isEmpty()) {
-    return List(barCount) { 0f }
+    return emptyWaveformLevels(barCount)
   }
 
   // 2. Determine the size of each chunk
@@ -435,10 +460,7 @@ internal fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<
     var maxAmplitudeInChunk = 0.0
 
     for (j in chunkStart until chunkEnd) {
-      val sampleAbs = kotlin.math.abs(samples[j].toDouble())
-      if (sampleAbs > maxAmplitudeInChunk) {
-        maxAmplitudeInChunk = sampleAbs
-      }
+      maxAmplitudeInChunk = waveformChunkMaxAmplitude(maxAmplitudeInChunk, samples[j])
     }
 
     // 4. Normalize the value (0 to 1)
@@ -448,7 +470,7 @@ internal fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<
   }
 
   // Normalize the resulting levels so that the max value becomes 0.9.
-  val maxVal = amplitudeLevels.max()
+  val maxVal = waveformMaxLevel(amplitudeLevels)
   if (maxVal == 0f) {
     return amplitudeLevels
   }
