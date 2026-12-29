@@ -31,19 +31,7 @@ fun MessageBodyImage(
     val bitmapWidth = bitmap.width
     val bitmapHeight = bitmap.height
     val maxSize = message.maxSize
-    var imageWidth = bitmapWidth
-    var imageHeight = bitmapHeight
-    if (imageWidth >= maxSize || imageHeight >= maxSize) {
-      // coerceAtLeast(1): an extreme aspect ratio (e.g. a 1024x4 banner)
-      // scaled the short side to (200f / 1024 * 4).toInt() == 0, so the
-      // image rendered with 0.dp height -- invisible and untappable.
-      imageWidth =
-        if (bitmapWidth >= bitmapHeight) maxSize
-        else (maxSize.toFloat() / bitmapHeight * bitmapWidth).toInt().coerceAtLeast(1)
-      imageHeight =
-        if (bitmapHeight >= bitmapWidth) maxSize
-        else (maxSize.toFloat() / bitmapWidth * bitmapHeight).toInt().coerceAtLeast(1)
-    }
+    val (imageWidth, imageHeight) = messageSingleImageSize(bitmapWidth, bitmapHeight, maxSize)
 
     Image(
       bitmap = imageBitMap,
@@ -100,4 +88,22 @@ internal fun messageImageGridColumnCount(imageCount: Int): Int {
 
 internal fun messageImageGridRowCount(imageCount: Int, columnCount: Int): Int {
   return ceil(imageCount.toFloat() / columnCount).toInt()
+}
+
+internal fun messageSingleImageSize(
+  bitmapWidth: Int,
+  bitmapHeight: Int,
+  maxSize: Int,
+): Pair<Int, Int> {
+  var imageWidth = bitmapWidth
+  var imageHeight = bitmapHeight
+  if (imageWidth >= maxSize || imageHeight >= maxSize) {
+    imageWidth =
+      if (bitmapWidth >= bitmapHeight) maxSize
+      else (maxSize.toFloat() / bitmapHeight * bitmapWidth).toInt().coerceAtLeast(1)
+    imageHeight =
+      if (bitmapHeight >= bitmapWidth) maxSize
+      else (maxSize.toFloat() / bitmapWidth * bitmapHeight).toInt().coerceAtLeast(1)
+  }
+  return imageWidth to imageHeight
 }

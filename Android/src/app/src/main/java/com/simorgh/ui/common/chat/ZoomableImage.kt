@@ -24,8 +24,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import kotlin.math.max
-import kotlin.math.min
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 
@@ -80,7 +78,7 @@ fun ZoomableImage(
             val isTwoFingerGesture = event.changes.size >= 2
             if ((twoFingerOnly && isTwoFingerGesture) || !twoFingerOnly) {
               scale.floatValue *= event.calculateZoom()
-              scale.floatValue = max(min(scale.floatValue, maxScale), minScale)
+              scale.floatValue = clampZoomScale(scale.floatValue, minScale, maxScale)
               coroutineScope.launch { pagerState?.setScrolling(false) }
               if (scale.floatValue <= minScale) {
                 // Not zoomed in: this drag belongs to the pager, so it must
@@ -120,13 +118,18 @@ fun ZoomableImage(
       contentScale = contentScale,
       modifier =
         Modifier.align(Alignment.Center).graphicsLayer {
-          scaleX = maxOf(minScale, minOf(maxScale, scale.floatValue))
-          scaleY = maxOf(minScale, minOf(maxScale, scale.floatValue))
+          scaleX = clampZoomScale(scale.floatValue, minScale, maxScale)
+          scaleY = clampZoomScale(scale.floatValue, minScale, maxScale)
           translationX = offsetX.floatValue
           translationY = offsetY.floatValue
         },
     )
   }
+}
+
+internal fun clampZoomScale(scale: Float, minScale: Float, maxScale: Float): Float {
+  if (scale.isNaN()) return minScale
+  return scale.coerceIn(minScale, maxScale)
 }
 
 /**

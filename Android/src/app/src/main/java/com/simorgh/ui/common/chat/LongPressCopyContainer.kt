@@ -47,15 +47,21 @@ fun LongPressCopyContainer(
         .pointerInput(Unit) {
           detectTapGestures(
             onLongPress = {
-              haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-              showMenu = true
+              if (shouldShowCopyMenu(copyText)) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                showMenu = true
+              }
             }
           )
         }
         .semantics {
           onLongClick(moreOptionsLabel) {
-            showMenu = true
-            true
+            if (shouldShowCopyMenu(copyText)) {
+              showMenu = true
+              true
+            } else {
+              false
+            }
           }
         }
   ) {
@@ -94,3 +100,7 @@ fun LongPressCopyContainer(
 }
 
 
+
+internal fun shouldShowCopyMenu(copyText: String): Boolean {
+  return copyText.isNotBlank()
+}

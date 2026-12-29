@@ -42,7 +42,7 @@ fun MessageBodyPromptTemplates(
   task: Task,
   onPromptClicked: (PromptTemplate) -> Unit = {},
 ) {
-  val rowCount = message.templates.size.toFloat()
+  val templateCount = message.templates.size
   val color = getTaskIconColor(task)
   val gradientColors = listOf(color.copy(alpha = 0.5f), color)
 
@@ -69,7 +69,7 @@ fun MessageBodyPromptTemplates(
       )
     }
     LazyColumn(
-      modifier = Modifier.height((rowCount * (CARD_HEIGHT + 8)).dp),
+      modifier = Modifier.height(promptTemplatesHeightDp(templateCount).dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       // Cards.
@@ -105,6 +105,10 @@ fun MessageBodyPromptTemplates(
       }
     }
   }
+}
+
+internal fun promptTemplatesHeightDp(templateCount: Int): Int {
+  return templateCount.coerceAtLeast(0) * (CARD_HEIGHT + 8)
 }
 
 // @Preview(showBackground = true)

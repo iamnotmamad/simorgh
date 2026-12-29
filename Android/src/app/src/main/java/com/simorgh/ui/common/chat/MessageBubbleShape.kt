@@ -27,6 +27,8 @@ class MessageBubbleShape(
     density: Density,
   ): Outline {
     val radiusPx = with(density) { radius.toPx() }
+    val (topLeftRadiusPx, topRightRadiusPx) =
+      messageBubbleTopCornerRadii(hardCornerAtLeftOrRight, radiusPx)
     val path =
       Path().apply {
         addRoundRect(
@@ -35,12 +37,8 @@ class MessageBubbleShape(
             top = 0f,
             right = size.width,
             bottom = size.height,
-            topLeftCornerRadius =
-              if (hardCornerAtLeftOrRight) CornerRadius(0f, 0f)
-              else CornerRadius(radiusPx, radiusPx),
-            topRightCornerRadius =
-              if (hardCornerAtLeftOrRight) CornerRadius(radiusPx, radiusPx)
-              else CornerRadius(0f, 0f), // No rounding here
+            topLeftCornerRadius = CornerRadius(topLeftRadiusPx, topLeftRadiusPx),
+            topRightCornerRadius = CornerRadius(topRightRadiusPx, topRightRadiusPx),
             bottomLeftCornerRadius = CornerRadius(radiusPx, radiusPx),
             bottomRightCornerRadius = CornerRadius(radiusPx, radiusPx),
           )
@@ -48,6 +46,13 @@ class MessageBubbleShape(
       }
     return Outline.Generic(path)
   }
+}
+
+internal fun messageBubbleTopCornerRadii(
+  hardCornerAtLeftOrRight: Boolean,
+  radiusPx: Float,
+): Pair<Float, Float> {
+  return if (hardCornerAtLeftOrRight) 0f to radiusPx else radiusPx to 0f
 }
 
 
