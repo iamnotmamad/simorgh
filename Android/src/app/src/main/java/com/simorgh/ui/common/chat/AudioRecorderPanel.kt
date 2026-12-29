@@ -62,6 +62,10 @@ private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
 private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
 private const val PANEL_ALPHA = 0.7f
 
+internal fun recordingElapsedSecondsLabel(elapsedMs: Long): String {
+  return "%.1f".format(elapsedMs.toFloat() / 1000f)
+}
+
 /**
  * This composable function creates a UI panel for audio recording. It handles the UI state (e.g.,
  * recording vs. idle) and manages the audio recording lifecycle.
@@ -104,7 +108,7 @@ fun AudioRecorderPanel(
   val audioStream = remember { ByteArrayOutputStream() }
 
   val elapsedSeconds by remember {
-    derivedStateOf { "%.1f".format(elapsedMs.longValue.toFloat() / 1000f) }
+    derivedStateOf { recordingElapsedSecondsLabel(elapsedMs.longValue) }
   }
 
   // Cleanup on Composable Disposal. Stop first so a blocked read() in the recording loop

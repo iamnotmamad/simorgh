@@ -84,6 +84,35 @@ internal fun waveformWidthDp(barCount: Int): Int {
   return barCount * BAR_WIDTH + (barCount - 1) * BAR_SPACE
 }
 
+internal fun audioDurationLabel(durationInSeconds: Double): String {
+  return "${"%.1f".format(durationInSeconds)}s"
+}
+
+// Ceil, not floor: with floor division the tail of the clip never appeared in the waveform.
+internal fun waveformChunkSize(sampleCount: Int, barCount: Int): Int {
+  return (sampleCount + barCount - 1) / barCount
+}
+
+internal fun normalizedWaveformAmplitude(maxAmplitude: Double): Float {
+  return (maxAmplitude / Short.MAX_VALUE).toFloat().coerceIn(0f, 1f)
+}
+
+internal fun waveformChunkEnd(chunkStart: Int, chunkSize: Int, sampleCount: Int): Int {
+  return (chunkStart + chunkSize).coerceAtMost(sampleCount)
+}
+
+internal fun waveformScaleFactor(maxLevel: Float): Float {
+  return 0.9f / maxLevel
+}
+
+internal fun waveformChunkStart(index: Int, chunkSize: Int): Int {
+  return index * chunkSize
+}
+
+internal fun scaledWaveformLevel(level: Float, scaleFactor: Float): Float {
+  return level * scaleFactor
+}
+
 internal fun waveformBarHeightPx(level: Float, canvasHeightPx: Float): Float {
   if (canvasHeightPx.isNaN() || canvasHeightPx <= 0f) return 0f
   val safeLevel = if (level.isNaN() || level < 0f) 0f else level
@@ -238,7 +267,7 @@ fun AudioPlaybackPanel(
 
     // Duration
     Text(
-      "${"%.1f".format(durationInSeconds)}s",
+      audioDurationLabel(durationInSeconds),
       style = MaterialTheme.typography.labelLarge,
       color = if (onDarkBg) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(start = 12.dp),
@@ -395,13 +424,13 @@ internal fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<
   // 2. Determine the size of each chunk
   // Ceil, not floor: with floor division the tail of the clip (up to barCount-1 samples,
   // and proportionally more for short clips) never appeared in the waveform.
-  val chunkSize = (samples.size + barCount - 1) / barCount
+  val chunkSize = waveformChunkSize(samples.size, barCount)
   val amplitudeLevels = mutableListOf<Float>()
 
   // 3. Get the max value for each chunk
   for (i in 0 until barCount) {
-    val chunkStart = i * chunkSize
-    val chunkEnd = (chunkStart + chunkSize).coerceAtMost(samples.size)
+    val chunkStart = waveformChunkStart(i, chunkSize)
+    val chunkEnd = waveformChunkEnd(chunkStart, chunkSize, samples.size)
 
     var maxAmplitudeInChunk = 0.0
 
@@ -414,7 +443,7 @@ internal fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<
 
     // 4. Normalize the value (0 to 1)
     // Short.MAX_VALUE is 32767.0, a good reference for max amplitude
-    val normalizedRms = (maxAmplitudeInChunk / Short.MAX_VALUE).toFloat().coerceIn(0f, 1f)
+    val normalizedRms = normalizedWaveformAmplitude(maxAmplitudeInChunk)
     amplitudeLevels.add(normalizedRms)
   }
 
@@ -423,8 +452,8 @@ internal fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<
   if (maxVal == 0f) {
     return amplitudeLevels
   }
-  val scaleFactor = 0.9f / maxVal
-  return amplitudeLevels.map { it * scaleFactor }
+  val scaleFactor = waveformScaleFactor(maxVal)
+  return amplitudeLevels.map { scaledWaveformLevel(it, scaleFactor) }
 }
 
 
