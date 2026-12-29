@@ -113,3 +113,8 @@ fun MessageBodyBenchmark(message: ChatMessageBenchmarkResult) {
 
 
 
+internal fun benchmarkHistogramBarHeightDp(count: Int, maxCount: Int): Float {
+  if (maxCount <= 0) return 1f
+  return (count.toFloat() / maxCount.toFloat() * DEFAULT_HISTOGRAM_BAR_HEIGHT)
+    .coerceIn(1f, DEFAULT_HISTOGRAM_BAR_HEIGHT)
+}
