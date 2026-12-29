@@ -42,10 +42,7 @@ fun MessageBodyImageWithHistory(
 
     val bitmapWidth = curImage.width
     val bitmapHeight = curImage.height
-    val imageWidth =
-      if (bitmapWidth >= bitmapHeight) 200 else (200f / bitmapHeight * bitmapWidth).toInt()
-    val imageHeight =
-      if (bitmapHeight >= bitmapWidth) 200 else (200f / bitmapWidth * bitmapHeight).toInt()
+    val (imageWidth, imageHeight) = imageHistoryDisplaySize(bitmapWidth, bitmapHeight)
 
     var value by remember { mutableFloatStateOf(0f) }
     var savedIndex by remember { mutableIntStateOf(0) }
@@ -75,3 +72,19 @@ fun MessageBodyImageWithHistory(
 }
 
 
+
+internal fun imageHistoryDisplaySize(bitmapWidth: Int, bitmapHeight: Int): Pair<Int, Int> {
+  val imageWidth =
+    if (bitmapWidth >= bitmapHeight) {
+      200
+    } else {
+      (200f / bitmapHeight * bitmapWidth).toInt().coerceAtLeast(1)
+    }
+  val imageHeight =
+    if (bitmapHeight >= bitmapWidth) {
+      200
+    } else {
+      (200f / bitmapWidth * bitmapHeight).toInt().coerceAtLeast(1)
+    }
+  return imageWidth to imageHeight
+}
