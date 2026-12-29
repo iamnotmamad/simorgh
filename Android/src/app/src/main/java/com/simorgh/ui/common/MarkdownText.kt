@@ -53,7 +53,7 @@ fun MarkdownText(
           fontSize = fontSize,
           lineHeight = fontSize * if (smallFontSize) 1.4f else 1.5f,
           color = textColor,
-          letterSpacing = 0.2.sp,
+          letterSpacing = 0.sp,
           textAlign = textAlign,
         )
     ) {

@@ -55,24 +55,18 @@ private const val MIN_BAR_COUNT = 16
 private const val MAX_BAR_COUNT = 48
 
 internal fun waveformBarCount(durationInSeconds: Double, maxDurationSeconds: Int): Int {
-  if (durationInSeconds.isNaN() || durationInSeconds <= 0.0 || maxDurationSeconds <= 0) {
+  if (!isValidWaveformDuration(durationInSeconds, maxDurationSeconds)) {
     return MIN_BAR_COUNT
   }
-  val f = durationInSeconds / maxDurationSeconds
-  // Clamp to the designed range: a restored clip longer than the
-  // recording cap (or with a tiny stored sample rate) produced
-  // millions of bars -- an equally huge amplitude list and canvas
-  // width -- and OOM/crashed when the history was opened.
-  return ((MAX_BAR_COUNT - MIN_BAR_COUNT) * f + MIN_BAR_COUNT)
-    .toInt()
-    .coerceIn(MIN_BAR_COUNT, MAX_BAR_COUNT)
+  val f = waveformDurationFraction(durationInSeconds, maxDurationSeconds)
+  return waveformBarCountFromFraction(f)
 }
 
 internal fun audioClipDurationSeconds(audioByteCount: Int, sampleRate: Int): Double {
-  if (audioByteCount <= 0 || sampleRate <= 0) return 0.0
+  if (!isValidAudioClipInput(audioByteCount, sampleRate)) return 0.0
   // PCM 16-bit
   val bytesPerSample = 2
-  val bytesPerFrame = bytesPerSample * 1 // mono
+  val bytesPerFrame = audioBytesPerFrame(bytesPerSample)
   val totalFrames = audioByteCount.toDouble() / bytesPerFrame
   // A non-positive rate (corrupt restored clip) made the duration
   // Infinity; the play button already refuses such clips.
@@ -136,6 +130,41 @@ internal fun audioPlaybackProgress(currentFrames: Int, totalFrames: Int): Float 
 
 internal fun shouldUpdatePlaybackProgress(currentMs: Long, lastUpdateMs: Long): Boolean {
   return currentMs - lastUpdateMs > 30
+}
+
+internal fun audioTotalFrames(rawDataSize: Int): Int {
+  // For PCM 16-bit Mono
+  return rawDataSize / 2
+}
+
+internal fun isAudioPlaybackFinished(currentFrames: Int, totalFrames: Int): Boolean {
+  return currentFrames >= totalFrames
+}
+
+internal fun audioBytesPerFrame(bytesPerSample: Int): Int {
+  return bytesPerSample * 1 // mono
+}
+
+internal fun waveformDurationFraction(durationInSeconds: Double, maxDurationSeconds: Int): Double {
+  return durationInSeconds / maxDurationSeconds
+}
+
+internal fun waveformBarCountFromFraction(fraction: Double): Int {
+  // Clamp to the designed range: a restored clip longer than the
+  // recording cap (or with a tiny stored sample rate) produced
+  // millions of bars -- an equally huge amplitude list and canvas
+  // width -- and OOM/crashed when the history was opened.
+  return ((MAX_BAR_COUNT - MIN_BAR_COUNT) * fraction + MIN_BAR_COUNT)
+    .toInt()
+    .coerceIn(MIN_BAR_COUNT, MAX_BAR_COUNT)
+}
+
+internal fun isValidWaveformDuration(durationInSeconds: Double, maxDurationSeconds: Int): Boolean {
+  return !durationInSeconds.isNaN() && durationInSeconds > 0.0 && maxDurationSeconds > 0
+}
+
+internal fun isValidAudioClipInput(audioByteCount: Int, sampleRate: Int): Boolean {
+  return audioByteCount > 0 && sampleRate > 0
 }
 
 internal fun waveformBarHeightPx(level: Float, canvasHeightPx: Float): Float {
@@ -382,8 +411,7 @@ private suspend fun playAudio(
           .setBufferSizeInBytes(audioData.size)
           .build()
 
-      val bytesPerFrame = 2 // For PCM 16-bit Mono
-      val totalFrames = audioData.size / bytesPerFrame
+      val totalFrames = audioTotalFrames(audioData.size)
 
       audioTrackState.value = audioTrack
       audioTrack.write(audioData, 0, audioData.size)
@@ -394,7 +422,7 @@ private suspend fun playAudio(
       // progress callback was throttled, not the loop itself.
       while (isActive && isCurrent() && audioTrack.playState == AudioTrack.PLAYSTATE_PLAYING) {
         val currentFrames = audioTrack.playbackHeadPosition
-        if (currentFrames >= totalFrames) {
+        if (isAudioPlaybackFinished(currentFrames, totalFrames)) {
           break // Exit loop when playback is done
         }
         val progress = audioPlaybackProgress(currentFrames, totalFrames)

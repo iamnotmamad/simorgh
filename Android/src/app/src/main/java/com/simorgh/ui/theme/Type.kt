@@ -9,35 +9,35 @@ import com.simorgh.R
 
 val appFontFamily =
   FontFamily(
-    Font(R.font.nunito_regular, FontWeight.Normal),
-    Font(R.font.nunito_extralight, FontWeight.ExtraLight),
-    Font(R.font.nunito_light, FontWeight.Light),
-    Font(R.font.nunito_medium, FontWeight.Medium),
-    Font(R.font.nunito_semibold, FontWeight.SemiBold),
-    Font(R.font.nunito_bold, FontWeight.Bold),
-    Font(R.font.nunito_extrabold, FontWeight.ExtraBold),
-    Font(R.font.nunito_black, FontWeight.Black),
+    Font(R.font.vazirmatn_regular, FontWeight.Normal),
+    Font(R.font.vazirmatn_extralight, FontWeight.ExtraLight),
+    Font(R.font.vazirmatn_light, FontWeight.Light),
+    Font(R.font.vazirmatn_medium, FontWeight.Medium),
+    Font(R.font.vazirmatn_semibold, FontWeight.SemiBold),
+    Font(R.font.vazirmatn_bold, FontWeight.Bold),
+    Font(R.font.vazirmatn_extrabold, FontWeight.ExtraBold),
+    Font(R.font.vazirmatn_black, FontWeight.Black),
   )
 
 val baseline = Typography()
 
 val AppTypography =
   Typography(
-    displayLarge = baseline.displayLarge.copy(fontFamily = appFontFamily),
-    displayMedium = baseline.displayMedium.copy(fontFamily = appFontFamily),
-    displaySmall = baseline.displaySmall.copy(fontFamily = appFontFamily),
-    headlineLarge = baseline.headlineLarge.copy(fontFamily = appFontFamily),
-    headlineMedium = baseline.headlineMedium.copy(fontFamily = appFontFamily),
-    headlineSmall = baseline.headlineSmall.copy(fontFamily = appFontFamily),
-    titleLarge = baseline.titleLarge.copy(fontFamily = appFontFamily),
-    titleMedium = baseline.titleMedium.copy(fontFamily = appFontFamily),
-    titleSmall = baseline.titleSmall.copy(fontFamily = appFontFamily),
-    bodyLarge = baseline.bodyLarge.copy(fontFamily = appFontFamily),
-    bodyMedium = baseline.bodyMedium.copy(fontFamily = appFontFamily),
-    bodySmall = baseline.bodySmall.copy(fontFamily = appFontFamily),
-    labelLarge = baseline.labelLarge.copy(fontFamily = appFontFamily),
-    labelMedium = baseline.labelMedium.copy(fontFamily = appFontFamily),
-    labelSmall = baseline.labelSmall.copy(fontFamily = appFontFamily),
+    displayLarge = baseline.displayLarge.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    displayMedium = baseline.displayMedium.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    displaySmall = baseline.displaySmall.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    headlineLarge = baseline.headlineLarge.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    headlineMedium = baseline.headlineMedium.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    headlineSmall = baseline.headlineSmall.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    titleLarge = baseline.titleLarge.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    titleMedium = baseline.titleMedium.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    titleSmall = baseline.titleSmall.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    bodyLarge = baseline.bodyLarge.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    bodyMedium = baseline.bodyMedium.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    bodySmall = baseline.bodySmall.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    labelLarge = baseline.labelLarge.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    labelMedium = baseline.labelMedium.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
+    labelSmall = baseline.labelSmall.copy(fontFamily = appFontFamily, letterSpacing = 0.sp),
   )
 
 val titleMediumNarrow =
@@ -48,6 +48,7 @@ val titleSmaller =
     fontFamily = appFontFamily,
     fontSize = 12.sp,
     fontWeight = FontWeight.Bold,
+    letterSpacing = 0.sp,
   )
 
 val labelSmallNarrow = baseline.labelSmall.copy(fontFamily = appFontFamily, letterSpacing = 0.0.sp)
@@ -77,16 +78,16 @@ val homePageTitleStyle =
     fontFamily = appFontFamily,
     fontSize = 48.sp,
     lineHeight = 48.sp,
-    letterSpacing = -1.sp,
+    letterSpacing = 0.sp,
     fontWeight = FontWeight.Medium,
   )
 
-val bodyLargeNarrow = baseline.bodyLarge.copy(fontFamily = appFontFamily, letterSpacing = 0.2.sp)
-val bodyMediumMedium = baseline.bodyMedium.copy(fontFamily = appFontFamily, fontWeight = FontWeight.Medium)
+val bodyLargeNarrow = baseline.bodyLarge.copy(fontFamily = appFontFamily, letterSpacing = 0.sp)
+val bodyMediumMedium = baseline.bodyMedium.copy(fontFamily = appFontFamily, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
 
-val headlineLargeMedium = baseline.headlineLarge.copy(fontFamily = appFontFamily, fontWeight = FontWeight.Medium)
+val headlineLargeMedium = baseline.headlineLarge.copy(fontFamily = appFontFamily, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
 
-val emptyStateTitle = baseline.headlineSmall.copy(fontFamily = appFontFamily, fontSize = 37.sp, lineHeight = 50.sp)
-val emptyStateContent = baseline.headlineSmall.copy(fontFamily = appFontFamily, fontSize = 16.sp, lineHeight = 22.sp)
+val emptyStateTitle = baseline.headlineSmall.copy(fontFamily = appFontFamily, fontSize = 37.sp, lineHeight = 50.sp, letterSpacing = 0.sp)
+val emptyStateContent = baseline.headlineSmall.copy(fontFamily = appFontFamily, fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = 0.sp)
 
 
