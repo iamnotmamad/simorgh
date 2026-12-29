@@ -58,12 +58,8 @@ fun MessageBodyImageWithHistory(
             }
           ) { _, dragAmount ->
             value += (dragAmount / 20f) // Adjust sensitivity here
-            imageHistoryCurIndex.intValue = (savedIndex + value).toInt()
-            if (imageHistoryCurIndex.intValue < 0) {
-              imageHistoryCurIndex.intValue = 0
-            } else if (imageHistoryCurIndex.intValue > message.bitmaps.size - 1) {
-              imageHistoryCurIndex.intValue = message.bitmaps.size - 1
-            }
+            imageHistoryCurIndex.intValue =
+              imageHistoryDragIndex(savedIndex, value, message.bitmaps.size)
           }
         },
       contentScale = ContentScale.Fit,
@@ -87,4 +83,9 @@ internal fun imageHistoryDisplaySize(bitmapWidth: Int, bitmapHeight: Int): Pair<
       (200f / bitmapWidth * bitmapHeight).toInt().coerceAtLeast(1)
     }
   return imageWidth to imageHeight
+}
+
+internal fun imageHistoryDragIndex(savedIndex: Int, dragValue: Float, itemCount: Int): Int {
+  if (itemCount <= 0) return 0
+  return (savedIndex + dragValue).toInt().coerceIn(0, itemCount - 1)
 }

@@ -61,11 +61,8 @@ fun MessageBodyImage(
   //
   // Lay them out in a grid.
   else {
-    var colCount = 3
-    if (imageCount == 4) {
-      colCount = 2
-    }
-    val rowCount = ceil(imageCount.toFloat() / colCount).toInt()
+    val colCount = messageImageGridColumnCount(imageCount)
+    val rowCount = messageImageGridRowCount(imageCount, colCount)
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
       for (row in 0..<rowCount) {
         Row(
@@ -96,3 +93,11 @@ fun MessageBodyImage(
 }
 
 
+
+internal fun messageImageGridColumnCount(imageCount: Int): Int {
+  return if (imageCount == 4) 2 else 3
+}
+
+internal fun messageImageGridRowCount(imageCount: Int, columnCount: Int): Int {
+  return ceil(imageCount.toFloat() / columnCount).toInt()
+}
