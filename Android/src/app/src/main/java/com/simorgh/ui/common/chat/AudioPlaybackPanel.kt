@@ -97,6 +97,19 @@ internal fun waveformBarWidthPx(canvasWidthPx: Float, barCount: Int, barSpacePx:
   return ((canvasWidthPx - safeBarSpacePx * (barCount - 1)) / barCount).coerceAtLeast(0f)
 }
 
+internal fun waveformProgressWidthPx(canvasWidthPx: Float, progress: Float): Float {
+  if (canvasWidthPx.isNaN() || canvasWidthPx <= 0f) return 0f
+  val safeProgress = if (progress.isNaN() || progress < 0f) 0f else progress
+  return (canvasWidthPx * safeProgress).coerceIn(0f, canvasWidthPx)
+}
+
+internal fun waveformBarLeftPx(index: Int, barWidthPx: Float, barSpacePx: Float): Float {
+  if (index <= 0) return 0f
+  val safeBarWidthPx = if (barWidthPx.isNaN() || barWidthPx < 0f) 0f else barWidthPx
+  val safeBarSpacePx = if (barSpacePx.isNaN() || barSpacePx < 0f) 0f else barSpacePx
+  return (index * (safeBarWidthPx + safeBarSpacePx)).coerceAtLeast(0f)
+}
+
 /**
  * A Composable that displays an audio playback panel, including play/stop controls, a waveform
  * visualization, and the duration of the audio clip.
@@ -257,7 +270,7 @@ private fun AmplitudeBarGraph(
       // 2. Draw the bars in grey.
       amplitudeLevels.forEachIndexed { index, level ->
         val barHeight = waveformBarHeightPx(level, size.height)
-        val left = index * (barWidth + BAR_SPACE.dp.toPx())
+        val left = waveformBarLeftPx(index, barWidth, BAR_SPACE.dp.toPx())
         drawRoundRect(
           color = barColor,
           topLeft = Offset(x = left, y = size.height / 2 - barHeight / 2),
@@ -268,7 +281,7 @@ private fun AmplitudeBarGraph(
 
       // 3. Draw the progress rectangle using BlendMode.SrcIn to only draw where the bars already
       // exists.
-      val progressWidth = size.width * progress
+      val progressWidth = waveformProgressWidthPx(size.width, progress)
       drawRect(
         color = progressColor,
         topLeft = Offset.Zero,
