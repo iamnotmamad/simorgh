@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import kotlin.math.max
 
 private const val DEFAULT_HISTOGRAM_BAR_HEIGHT = 50f
 
@@ -69,12 +68,7 @@ fun MessageBodyBenchmark(message: ChatMessageBenchmarkResult) {
             Box(
               modifier =
                 Modifier.height(
-                    max(
-                        1f,
-                        count.toFloat() / message.histogram.maxCount.toFloat() *
-                          DEFAULT_HISTOGRAM_BAR_HEIGHT,
-                      )
-                      .dp
+                    benchmarkHistogramBarHeightDp(count, message.histogram.maxCount).dp
                   )
                   .fillMaxWidth()
                   .clip(RoundedCornerShape(20.dp, 20.dp, 0.dp, 0.dp))
@@ -119,3 +113,8 @@ fun MessageBodyBenchmark(message: ChatMessageBenchmarkResult) {
 
 
 
+internal fun benchmarkHistogramBarHeightDp(count: Int, maxCount: Int): Float {
+  if (maxCount <= 0) return 1f
+  return (count.toFloat() / maxCount.toFloat() * DEFAULT_HISTOGRAM_BAR_HEIGHT)
+    .coerceIn(1f, DEFAULT_HISTOGRAM_BAR_HEIGHT)
+}

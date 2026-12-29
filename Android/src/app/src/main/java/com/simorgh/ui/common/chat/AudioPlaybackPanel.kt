@@ -54,6 +54,116 @@ private const val BAR_WIDTH = 2
 private const val MIN_BAR_COUNT = 16
 private const val MAX_BAR_COUNT = 48
 
+internal fun waveformBarCount(durationInSeconds: Double, maxDurationSeconds: Int): Int {
+  if (durationInSeconds.isNaN() || durationInSeconds <= 0.0 || maxDurationSeconds <= 0) {
+    return MIN_BAR_COUNT
+  }
+  val f = durationInSeconds / maxDurationSeconds
+  // Clamp to the designed range: a restored clip longer than the
+  // recording cap (or with a tiny stored sample rate) produced
+  // millions of bars -- an equally huge amplitude list and canvas
+  // width -- and OOM/crashed when the history was opened.
+  return ((MAX_BAR_COUNT - MIN_BAR_COUNT) * f + MIN_BAR_COUNT)
+    .toInt()
+    .coerceIn(MIN_BAR_COUNT, MAX_BAR_COUNT)
+}
+
+internal fun audioClipDurationSeconds(audioByteCount: Int, sampleRate: Int): Double {
+  if (audioByteCount <= 0 || sampleRate <= 0) return 0.0
+  // PCM 16-bit
+  val bytesPerSample = 2
+  val bytesPerFrame = bytesPerSample * 1 // mono
+  val totalFrames = audioByteCount.toDouble() / bytesPerFrame
+  // A non-positive rate (corrupt restored clip) made the duration
+  // Infinity; the play button already refuses such clips.
+  return totalFrames / sampleRate
+}
+
+internal fun waveformWidthDp(barCount: Int): Int {
+  if (barCount <= 0) return 0
+  return barCount * BAR_WIDTH + (barCount - 1) * BAR_SPACE
+}
+
+internal fun audioDurationLabel(durationInSeconds: Double): String {
+  return "${"%.1f".format(durationInSeconds)}s"
+}
+
+// Ceil, not floor: with floor division the tail of the clip never appeared in the waveform.
+internal fun waveformChunkSize(sampleCount: Int, barCount: Int): Int {
+  return (sampleCount + barCount - 1) / barCount
+}
+
+internal fun normalizedWaveformAmplitude(maxAmplitude: Double): Float {
+  return (maxAmplitude / Short.MAX_VALUE).toFloat().coerceIn(0f, 1f)
+}
+
+internal fun waveformChunkEnd(chunkStart: Int, chunkSize: Int, sampleCount: Int): Int {
+  return (chunkStart + chunkSize).coerceAtMost(sampleCount)
+}
+
+internal fun waveformScaleFactor(maxLevel: Float): Float {
+  return 0.9f / maxLevel
+}
+
+internal fun waveformChunkStart(index: Int, chunkSize: Int): Int {
+  return index * chunkSize
+}
+
+internal fun scaledWaveformLevel(level: Float, scaleFactor: Float): Float {
+  return level * scaleFactor
+}
+
+internal fun waveformMaxLevel(levels: List<Float>): Float {
+  return levels.max()
+}
+
+internal fun waveformSampleCount(rawDataSize: Int): Int {
+  return rawDataSize / 2
+}
+
+internal fun emptyWaveformLevels(barCount: Int): List<Float> {
+  return List(barCount) { 0f }
+}
+
+internal fun waveformChunkMaxAmplitude(currentMax: Double, sample: Short): Double {
+  return maxOf(currentMax, kotlin.math.abs(sample.toDouble()))
+}
+
+internal fun audioPlaybackProgress(currentFrames: Int, totalFrames: Int): Float {
+  if (totalFrames <= 0) return 0f
+  return (currentFrames.toFloat() / totalFrames).coerceIn(0f, 1f)
+}
+
+internal fun shouldUpdatePlaybackProgress(currentMs: Long, lastUpdateMs: Long): Boolean {
+  return currentMs - lastUpdateMs > 30
+}
+
+internal fun waveformBarHeightPx(level: Float, canvasHeightPx: Float): Float {
+  if (canvasHeightPx.isNaN() || canvasHeightPx <= 0f) return 0f
+  val safeLevel = if (level.isNaN() || level < 0f) 0f else level
+  val minimumHeight = if (canvasHeightPx < 1.5f) canvasHeightPx else 1.5f
+  return (safeLevel * canvasHeightPx).coerceIn(minimumHeight, canvasHeightPx)
+}
+
+internal fun waveformBarWidthPx(canvasWidthPx: Float, barCount: Int, barSpacePx: Float): Float {
+  if (barCount <= 0 || canvasWidthPx.isNaN() || canvasWidthPx <= 0f) return 0f
+  val safeBarSpacePx = if (barSpacePx.isNaN() || barSpacePx < 0f) 0f else barSpacePx
+  return ((canvasWidthPx - safeBarSpacePx * (barCount - 1)) / barCount).coerceAtLeast(0f)
+}
+
+internal fun waveformProgressWidthPx(canvasWidthPx: Float, progress: Float): Float {
+  if (canvasWidthPx.isNaN() || canvasWidthPx <= 0f) return 0f
+  val safeProgress = if (progress.isNaN() || progress < 0f) 0f else progress
+  return (canvasWidthPx * safeProgress).coerceIn(0f, canvasWidthPx)
+}
+
+internal fun waveformBarLeftPx(index: Int, barWidthPx: Float, barSpacePx: Float): Float {
+  if (index <= 0) return 0f
+  val safeBarWidthPx = if (barWidthPx.isNaN() || barWidthPx < 0f) 0f else barWidthPx
+  val safeBarSpacePx = if (barSpacePx.isNaN() || barSpacePx < 0f) 0f else barSpacePx
+  return (index * (safeBarWidthPx + safeBarSpacePx)).coerceAtLeast(0f)
+}
+
 /**
  * A Composable that displays an audio playback panel, including play/stop controls, a waveform
  * visualization, and the duration of the audio clip.
@@ -75,24 +185,11 @@ fun AudioPlaybackPanel(
   val playbackGeneration = remember { mutableStateOf(0) }
   val durationInSeconds =
     remember(audioData, sampleRate) {
-      // PCM 16-bit
-      val bytesPerSample = 2
-      val bytesPerFrame = bytesPerSample * 1 // mono
-      val totalFrames = audioData.size.toDouble() / bytesPerFrame
-      // A non-positive rate (corrupt restored clip) made the duration
-      // Infinity; the play button already refuses such clips.
-      if (sampleRate > 0) totalFrames / sampleRate else 0.0
+      audioClipDurationSeconds(audioData.size, sampleRate)
     }
   val barCount =
     remember(durationInSeconds) {
-      val f = durationInSeconds / MAX_AUDIO_CLIP_DURATION_SEC
-      // Clamp to the designed range: a restored clip longer than the
-      // recording cap (or with a tiny stored sample rate) produced
-      // millions of bars -- an equally huge amplitude list and canvas
-      // width -- and OOM/crashed when the history was opened.
-      ((MAX_BAR_COUNT - MIN_BAR_COUNT) * f + MIN_BAR_COUNT)
-        .toInt()
-        .coerceIn(MIN_BAR_COUNT, MAX_BAR_COUNT)
+      waveformBarCount(durationInSeconds, MAX_AUDIO_CLIP_DURATION_SEC)
     }
   val amplitudeLevels =
     remember(audioData, barCount) {
@@ -189,13 +286,13 @@ fun AudioPlaybackPanel(
       amplitudeLevels = amplitudeLevels,
       progress = playbackProgress,
       modifier =
-        Modifier.width((barCount * BAR_WIDTH + (barCount - 1) * BAR_SPACE).dp).height(24.dp),
+        Modifier.width(waveformWidthDp(barCount).dp).height(24.dp),
       onDarkBg = onDarkBg,
     )
 
     // Duration
     Text(
-      "${"%.1f".format(durationInSeconds)}s",
+      audioDurationLabel(durationInSeconds),
       style = MaterialTheme.typography.labelLarge,
       color = if (onDarkBg) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(start = 12.dp),
@@ -215,7 +312,7 @@ private fun AmplitudeBarGraph(
 
   Canvas(modifier = modifier) {
     val barCount = amplitudeLevels.size
-    val barWidth = (size.width - BAR_SPACE.dp.toPx() * (barCount - 1)) / barCount
+    val barWidth = waveformBarWidthPx(size.width, barCount, BAR_SPACE.dp.toPx())
     val cornerRadius = CornerRadius(x = barWidth, y = barWidth)
 
     // Use drawIntoCanvas for advanced blend mode operations
@@ -226,8 +323,8 @@ private fun AmplitudeBarGraph(
 
       // 2. Draw the bars in grey.
       amplitudeLevels.forEachIndexed { index, level ->
-        val barHeight = (level * size.height).coerceAtLeast(1.5f)
-        val left = index * (barWidth + BAR_SPACE.dp.toPx())
+        val barHeight = waveformBarHeightPx(level, size.height)
+        val left = waveformBarLeftPx(index, barWidth, BAR_SPACE.dp.toPx())
         drawRoundRect(
           color = barColor,
           topLeft = Offset(x = left, y = size.height / 2 - barHeight / 2),
@@ -238,7 +335,7 @@ private fun AmplitudeBarGraph(
 
       // 3. Draw the progress rectangle using BlendMode.SrcIn to only draw where the bars already
       // exists.
-      val progressWidth = size.width * progress
+      val progressWidth = waveformProgressWidthPx(size.width, progress)
       drawRect(
         color = progressColor,
         topLeft = Offset.Zero,
@@ -300,9 +397,9 @@ private suspend fun playAudio(
         if (currentFrames >= totalFrames) {
           break // Exit loop when playback is done
         }
-        val progress = currentFrames.toFloat() / totalFrames
+        val progress = audioPlaybackProgress(currentFrames, totalFrames)
         val curMs = System.currentTimeMillis()
-        if (curMs - lastProgressUpdateMs > 30) {
+        if (shouldUpdatePlaybackProgress(curMs, lastProgressUpdateMs)) {
           onProgress(progress)
           lastProgressUpdateMs = curMs
         }
@@ -337,51 +434,48 @@ private fun stopPlayAudio(audioTrackState: MutableState<AudioTrack?>) {
  */
 internal fun generateAmplitudeLevels(audioData: ByteArray, barCount: Int): List<Float> {
   if (audioData.isEmpty()) {
-    return List(barCount) { 0f }
+    return emptyWaveformLevels(barCount)
   }
 
   // 1. Parse bytes into 16-bit short samples (PCM 16-bit)
   val shortBuffer = ByteBuffer.wrap(audioData).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-  val samples = ShortArray(shortBuffer.remaining())
+  val samples = ShortArray(waveformSampleCount(audioData.size))
   shortBuffer.get(samples)
 
   if (samples.isEmpty()) {
-    return List(barCount) { 0f }
+    return emptyWaveformLevels(barCount)
   }
 
   // 2. Determine the size of each chunk
   // Ceil, not floor: with floor division the tail of the clip (up to barCount-1 samples,
   // and proportionally more for short clips) never appeared in the waveform.
-  val chunkSize = (samples.size + barCount - 1) / barCount
+  val chunkSize = waveformChunkSize(samples.size, barCount)
   val amplitudeLevels = mutableListOf<Float>()
 
   // 3. Get the max value for each chunk
   for (i in 0 until barCount) {
-    val chunkStart = i * chunkSize
-    val chunkEnd = (chunkStart + chunkSize).coerceAtMost(samples.size)
+    val chunkStart = waveformChunkStart(i, chunkSize)
+    val chunkEnd = waveformChunkEnd(chunkStart, chunkSize, samples.size)
 
     var maxAmplitudeInChunk = 0.0
 
     for (j in chunkStart until chunkEnd) {
-      val sampleAbs = kotlin.math.abs(samples[j].toDouble())
-      if (sampleAbs > maxAmplitudeInChunk) {
-        maxAmplitudeInChunk = sampleAbs
-      }
+      maxAmplitudeInChunk = waveformChunkMaxAmplitude(maxAmplitudeInChunk, samples[j])
     }
 
     // 4. Normalize the value (0 to 1)
     // Short.MAX_VALUE is 32767.0, a good reference for max amplitude
-    val normalizedRms = (maxAmplitudeInChunk / Short.MAX_VALUE).toFloat().coerceIn(0f, 1f)
+    val normalizedRms = normalizedWaveformAmplitude(maxAmplitudeInChunk)
     amplitudeLevels.add(normalizedRms)
   }
 
   // Normalize the resulting levels so that the max value becomes 0.9.
-  val maxVal = amplitudeLevels.max()
+  val maxVal = waveformMaxLevel(amplitudeLevels)
   if (maxVal == 0f) {
     return amplitudeLevels
   }
-  val scaleFactor = 0.9f / maxVal
-  return amplitudeLevels.map { it * scaleFactor }
+  val scaleFactor = waveformScaleFactor(maxVal)
+  return amplitudeLevels.map { scaledWaveformLevel(it, scaleFactor) }
 }
 
 
